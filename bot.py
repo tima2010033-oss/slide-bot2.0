@@ -3,7 +3,6 @@ import logging
 import time
 import sqlite3
 import os
-import httpx  # <-- ДОБАВИЛИ ЭТО
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -12,7 +11,7 @@ from aiogram.types import (
     Message, CallbackQuery,
     ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove,
     InlineKeyboardMarkup, InlineKeyboardButton,
-    BufferedInputFile  # <-- ДОБАВИЛИ ЭТО
+    BufferedInputFile
 )
 from aiogram.fsm.storage.memory import MemoryStorage
 
@@ -69,7 +68,7 @@ main_kb = ReplyKeyboardMarkup(
 
 def get_start_menu():
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🌟 Отзывы", url="https://t.me/sIideotziv")], # <-- ЗАМЕНИ ССЫЛКУ
+        [InlineKeyboardButton(text="🌟 Отзывы", url="https://t.me/ВАШ_КАНАЛ_С_ОТЗЫВАМИ")], # <-- ЗАМЕНИ ССЫЛКУ
         [InlineKeyboardButton(text="⏱ Сроки выполнения", callback_data="menu_deadlines")]
     ])
     return kb
@@ -103,24 +102,27 @@ async def start(message: Message):
         "👇 Ознакомься с информацией ниже, а когда будешь готов — жми кнопку <b>«📝 Оформить заказ»</b>."
     )
     
-    start_photo = "https://i.ibb.co/Lddbx1zS.jpg"
+    # Отправляем локальную картинку
+    try:
+        with open("start_photo.jpg", "rb") as f:
+            photo_file = BufferedInputFile(f.read(), filename="start_photo.jpg")
+        
+        await message.answer_photo(
+            photo=photo_file,
+            caption=welcome_text,
+            reply_markup=get_start_menu(),
+            parse_mode="HTML"
+        )
+    except FileNotFoundError:
+        # Если картинки нет, бот просто отправит текст
+        await message.answer(welcome_text, reply_markup=get_start_menu(), parse_mode="HTML")
 
-    # Скачиваем и отправляем как файл (чтобы Telegram не блокировал ссылку)
-    async with httpx.AsyncClient() as client:
-        resp = await client.get(start_photo)
-        photo_file = BufferedInputFile(resp.content, filename="start_photo.jpg")
-
-    await message.answer_photo(
-        photo=photo_file,
-        caption=welcome_text,
-        reply_markup=get_start_menu(),
-        parse_mode="HTML"
-    )
     await message.answer(
         "Для заказа используй кнопку ниже 👇",
         reply_markup=main_kb
     )
 
+# --- СРОКИ ---
 @dp.callback_query(F.data == "menu_deadlines")
 async def show_deadlines(call: CallbackQuery):
     text = (
@@ -129,14 +131,14 @@ async def show_deadlines(call: CallbackQuery):
         "Презентации: <b>не более 2 часов</b>.\n\n"
         "Если нужно срочно — пиши, постараюсь помочь!"
     )
-    photo_url = "https://i.ibb.co/snK88r0.jpg"
-
-    # Скачиваем и отправляем как файл
-    async with httpx.AsyncClient() as client:
-        resp = await client.get(photo_url)
-        photo_file = BufferedInputFile(resp.content, filename="deadlines_photo.jpg")
-
-    await call.message.answer_photo(photo=photo_file, caption=text, parse_mode="HTML")
+    
+    try:
+        with open("deadlines.jpg", "rb") as f:
+            photo_file = BufferedInputFile(f.read(), filename="deadlines.jpg")
+        await call.message.answer_photo(photo=photo_file, caption=text, parse_mode="HTML")
+    except FileNotFoundError:
+        await call.message.answer(text, parse_mode="HTML")
+        
     await call.answer()
 
 # --- ОФОРМЛЕНИЕ ЗАКАЗА (ФИЛЬТР) ---
@@ -253,6 +255,7 @@ async def filter_pass(call: CallbackQuery, state: FSMContext):
     )
     await call.answer()
 
+# --- ПРИЕМ ТЕКСТА ЗАКАЗА ---
 @dp.message(OrderForm.description)
 async def get_description(message: Message, state: FSMContext):
     uid = message.from_user.id
@@ -288,6 +291,7 @@ async def get_description(message: Message, state: FSMContext):
         reply_markup=main_kb
     )
 
+# --- БАН ---
 @dp.callback_query(F.data.startswith("ban_"))
 async def ban_user(call: CallbackQuery):
     if call.from_user.id != ADMIN_ID:
