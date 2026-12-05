@@ -3,6 +3,7 @@ import logging
 import time
 import sqlite3
 import os
+import httpx  # <-- ДОБАВИЛИ ЭТО
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
@@ -10,7 +11,8 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import (
     Message, CallbackQuery,
     ReplyKeyboardMarkup, KeyboardButton, ReplyKeyboardRemove,
-    InlineKeyboardMarkup, InlineKeyboardButton
+    InlineKeyboardMarkup, InlineKeyboardButton,
+    BufferedInputFile  # <-- ДОБАВИЛИ ЭТО
 )
 from aiogram.fsm.storage.memory import MemoryStorage
 
@@ -101,13 +103,18 @@ async def start(message: Message):
         "👇 Ознакомься с информацией ниже, а когда будешь готов — жми кнопку <b>«📝 Оформить заказ»</b>."
     )
     
-    start_photo = "https://i.ibb.co/Lddbx1ZS.jpg"
-    
+    start_photo = "https://i.ibb.co/Lddbx1zS.jpg"
+
+# Скачиваем и отправляем как файл (чтобы Telegram не блокировал ссылку)
+    async with httpx.AsyncClient() as client:
+    resp = await client.get(start_photo)
+    photo_file = BufferedInputFile(resp.content, filename="start_photo.jpg")
+
     await message.answer_photo(
-        photo=start_photo,
-        caption=welcome_text,
-        reply_markup=get_start_menu(),
-        parse_mode="HTML"
+    photo=photo_file,  # <-- Передаем файл, а не ссылку
+    caption=welcome_text,
+    reply_markup=get_start_menu(),
+    parse_mode="HTML"
     )
     await message.answer(
         "Для заказа используй кнопку ниже 👇",
@@ -122,9 +129,14 @@ async def show_deadlines(call: CallbackQuery):
         "Презентации: <b>не более 2 часов</b>.\n\n"
         "Если нужно срочно — пиши, постараюсь помочь!"
     )
-    photo_url = "https://i.ibb.co/snK88F0.jpg"
-    await call.message.answer_photo(photo=photo_url, caption=text, parse_mode="HTML")
-    await call.answer()
+    photo_url = "https://i.ibb.co/snK88r0.jpg"
+
+# Скачиваем и отправляем как файл
+    async with httpx.AsyncClient() as client:
+    resp = await client.get(photo_url)
+    photo_file = BufferedInputFile(resp.content, filename="deadlines_photo.jpg")
+
+    await call.message.answer_photo(photo=photo_file, caption=text, parse_mode="HTML")
 
 # --- ОФОРМЛЕНИЕ ЗАКАЗА (ФИЛЬТР) ---
 @dp.message(F.text == "📝 Оформить заказ")
