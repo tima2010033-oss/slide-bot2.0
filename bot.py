@@ -68,7 +68,7 @@ main_kb = ReplyKeyboardMarkup(
 
 def get_start_menu():
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🌟 Отзывы", url="https://t.me/ВАШ_КАНАЛ_С_ОТЗЫВАМИ")], # <-- ЗАМЕНИ ССЫЛКУ
+        [InlineKeyboardButton(text="🌟 Отзывы", url="https://t.me/sIideotziv")], # <-- ЗАМЕНИ ССЫЛКУ
         [InlineKeyboardButton(text="⏱ Сроки выполнения", callback_data="menu_deadlines")]
     ])
     return kb
