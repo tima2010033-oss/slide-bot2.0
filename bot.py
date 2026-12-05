@@ -105,16 +105,16 @@ async def start(message: Message):
     
     start_photo = "https://i.ibb.co/Lddbx1zS.jpg"
 
-# Скачиваем и отправляем как файл (чтобы Telegram не блокировал ссылку)
+    # Скачиваем и отправляем как файл (чтобы Telegram не блокировал ссылку)
     async with httpx.AsyncClient() as client:
-    resp = await client.get(start_photo)
-    photo_file = BufferedInputFile(resp.content, filename="start_photo.jpg")
+        resp = await client.get(start_photo)
+        photo_file = BufferedInputFile(resp.content, filename="start_photo.jpg")
 
     await message.answer_photo(
-    photo=photo_file,  # <-- Передаем файл, а не ссылку
-    caption=welcome_text,
-    reply_markup=get_start_menu(),
-    parse_mode="HTML"
+        photo=photo_file,
+        caption=welcome_text,
+        reply_markup=get_start_menu(),
+        parse_mode="HTML"
     )
     await message.answer(
         "Для заказа используй кнопку ниже 👇",
@@ -131,12 +131,13 @@ async def show_deadlines(call: CallbackQuery):
     )
     photo_url = "https://i.ibb.co/snK88r0.jpg"
 
-# Скачиваем и отправляем как файл
+    # Скачиваем и отправляем как файл
     async with httpx.AsyncClient() as client:
-    resp = await client.get(photo_url)
-    photo_file = BufferedInputFile(resp.content, filename="deadlines_photo.jpg")
+        resp = await client.get(photo_url)
+        photo_file = BufferedInputFile(resp.content, filename="deadlines_photo.jpg")
 
     await call.message.answer_photo(photo=photo_file, caption=text, parse_mode="HTML")
+    await call.answer()
 
 # --- ОФОРМЛЕНИЕ ЗАКАЗА (ФИЛЬТР) ---
 @dp.message(F.text == "📝 Оформить заказ")
@@ -173,7 +174,7 @@ async def show_packages(call: CallbackQuery):
     if now - last_order < COOLDOWN:
         left = COOLDOWN - (now - last_order)
         mins = left // 60 + 1
-        await call.answer(f"Недавно была заявка! Жди еще ~{mins} мин.", show_alert=True)
+        await call.answer(f"Кулдаун! Жди еще ~{mins} мин.", show_alert=True)
         return
 
     text = (
