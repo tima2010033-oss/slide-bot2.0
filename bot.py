@@ -238,7 +238,7 @@ async def order_start(message: Message, state: FSMContext):
 
 @dp.callback_query(OrderForm.filter_q, F.data == "f_business")
 async def filter_business(call: CallbackQuery, state: FSMContext):
-    await state.update_data(prepay_amount=50)
+    await state.update_data(prepay_amount=100)
     await state.set_state(OrderForm.description)
     await call.message.edit_text(
         "💼 Отлично. Пожалуйста, опишите Ваш заказ: какая тема презентации, для кого она предназначена, в какие сроки нужна и есть ли особые пожелания по дизайну."
@@ -247,7 +247,7 @@ async def filter_business(call: CallbackQuery, state: FSMContext):
 
 @dp.callback_query(OrderForm.filter_q, F.data == "f_study")
 async def filter_study(call: CallbackQuery, state: FSMContext):
-    await state.update_data(prepay_amount=50)
+    await state.update_data(prepay_amount=100)
     await state.set_state(OrderForm.description)
     await call.message.edit_text(
         "🎓 Отлично. Пожалуйста, опишите Ваш заказ: какая тема презентации, для какого предмета, в какие сроки нужна и есть ли особые пожелания."
@@ -364,13 +364,13 @@ async def get_description(message: Message, state: FSMContext):
         )
         return
 
-    # Если это бизнес/учеба (предоплата 50)
+    # Если это бизнес/учеба (предоплата 100)
     await state.update_data(description=text, user_id=uid)
     await state.set_state(OrderForm.waiting_prepayment)
     
     await message.answer(
         f"Благодарю Вас! Ваше техническое задание принято в работу.\n\n"
-        f"Для подтверждения серьезности намерений и начала работы необходимо внести предоплату в размере <b>50 рублей</b>.\n\n"
+        f"Для подтверждения серьезности намерений и начала работы необходимо внести предоплату в размере <b>100 рублей</b>.\n\n"
         f"💳 <b>Реквизиты для перевода:</b>\n"
         f"СберБанк: <code>{SBER_PHONE}</code>\n\n"
         f"После перевода, пожалуйста, нажмите кнопку ниже:",
@@ -387,7 +387,7 @@ async def prepay_done(call: CallbackQuery, state: FSMContext):
     user = call.from_user
     
     admin_text = (
-        "💰 <b>КЛИЕНТ ВНЕС ПРЕДОПЛАТУ 50 руб.</b>\n\n"
+        "💰 <b>КЛИЕНТ ВНЕС ПРЕДОПЛАТУ 100 руб.</b>\n\n"
         f"👤 {user.full_name} (@{user.username})\n"
         f"🆔 <code>{user.id}</code>\n\n"
         f"📦 <b>ТЗ:</b>\n{data['description']}"
