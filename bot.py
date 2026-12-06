@@ -33,20 +33,26 @@ try:
         user_id INTEGER PRIMARY KEY,
         last_order INTEGER DEFAULT 0,
         banned INTEGER DEFAULT 0,
-        last_feedback INTEGER DEFAULT 0
+        last_feedback INTEGER DEFAULT 0,
+        last_support INTEGER DEFAULT 0
     )""")
     db.commit()
 except sqlite3.OperationalError:
     db.execute("ALTER TABLE users ADD COLUMN last_feedback INTEGER DEFAULT 0")
     db.commit()
+    try:
+        db.execute("ALTER TABLE users ADD COLUMN last_support INTEGER DEFAULT 0")
+        db.commit()
+    except:
+        pass
 
 def get_user(uid):
-    cur = db.execute("SELECT last_order, banned, last_feedback FROM users WHERE user_id=?", (uid,))
+    cur = db.execute("SELECT last_order, banned, last_feedback, last_support FROM users WHERE user_id=?", (uid,))
     row = cur.fetchone()
     if not row:
         db.execute("INSERT INTO users (user_id) VALUES (?)", (uid,))
         db.commit()
-        return (0, 0, 0)
+        return (0, 0, 0, 0)
     return row
 
 def set_last_order(uid, ts):
@@ -67,6 +73,12 @@ def set_last_feedback(uid, ts):
                (uid, ts, ts))
     db.commit()
 
+def set_last_support(uid, ts):
+    db.execute("INSERT INTO users (user_id, last_support) VALUES (?, ?) "
+               "ON CONFLICT(user_id) DO UPDATE SET last_support=?",
+               (uid, ts, ts))
+    db.commit()
+
 # --- СОСТОЯНИЯ ---
 class OrderForm(StatesGroup):
     filter_q = State()
@@ -75,6 +87,9 @@ class OrderForm(StatesGroup):
 
 class FeedbackForm(StatesGroup):
     waiting_feedback = State()
+
+class SupportForm(StatesGroup):
+    waiting_support = State()
 
 # --- КЛАВИАТУРЫ ---
 main_kb = ReplyKeyboardMarkup(
@@ -86,7 +101,8 @@ def get_start_menu():
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🌟 Отзывы", url="https://t.me/sIideotziv")],
         [InlineKeyboardButton(text="✍️ Оставить отзыв", callback_data="leave_feedback")],
-        [InlineKeyboardButton(text="⏱ Сроки выполнения", callback_data="menu_deadlines")]
+        [InlineKeyboardButton(text="⏱ Сроки выполнения", callback_data="menu_deadlines")],
+        [InlineKeyboardButton(text="🆘 Тех. поддержка", callback_data="support_start")] # НОВАЯ КНОПКА
     ])
     return kb
 
@@ -114,7 +130,7 @@ def prepay_keyboard():
 @dp.message(Command("start"))
 async def start(message: Message):
     uid = message.from_user.id
-    _, banned, _ = get_user(uid)
+    _, banned, _, _ = get_user(uid)
     if banned:
         return
     
@@ -165,7 +181,7 @@ async def show_deadlines(call: CallbackQuery):
 @dp.callback_query(F.data == "leave_feedback")
 async def feedback_start(call: CallbackQuery, state: FSMContext):
     uid = call.from_user.id
-    _, banned, last_feedback = get_user(uid)
+    _, banned, last_feedback, _ = get_user(uid)
     if banned:
         await call.answer("Вы забанены.", show_alert=True)
         return
@@ -213,11 +229,70 @@ async def feedback_receive(message: Message, state: FSMContext):
         reply_markup=main_kb
     )
 
+# --- ТЕХ. ПОДДЕРЖКА ---
+@dp.callback_query(F.data == "support_start")
+async def support_start(call: CallbackQuery, state: FSMContext):
+    uid = call.from_user.id
+    _, banned, _, last_support = get_user(uid)
+    if banned:
+        await call.answer("Вы забанены.", show_alert=True)
+        return
+
+    now = int(time.time())
+    if now - last_support < COOLDOWN:
+        left = COOLDOWN - (now - last_support)
+        mins = left // 60 + 1
+        await call.answer(f"Вы уже обращались в поддержку недавно. Пожалуйста, попробуйте через ~{mins} мин.", show_alert=True)
+        return
+
+    await state.set_state(SupportForm.waiting_support)
+    await call.message.answer(
+        "🆘 <b>Техническая поддержка</b>\n\n"
+        "Пожалуйста, опишите проблему, с которой Вы столкнулись, или задайте свой вопрос. "
+        "Администрация постарается ответить Вам в ближайшее время.",
+        parse_mode="HTML"
+    )
+    await call.answer()
+
+@dp.message(SupportForm.waiting_support)
+async def support_receive(message: Message, state: FSMContext):
+    uid = message.from_user.id
+    text = message.text
+    await state.clear()
+
+    if not text or len(text) < 5:
+        await message.answer(
+            "Извините, сообщение слишком короткое. Пожалуйста, опишите проблему подробнее.",
+            reply_markup=main_kb
+        )
+        return
+
+    set_last_support(uid, int(time.time()))
+
+    user = message.from_user
+    admin_text = (
+        "🆘 <b>ОБРАЩЕНИЕ В ТЕХ. ПОДДЕРЖКУ</b>\n\n"
+        f"👤 {user.full_name} (@{user.username})\n"
+        f"🆔 <code>{user.id}</code>\n\n"
+        f"💬 <b>Сообщение:</b>\n{text}"
+    )
+    
+    ban_kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🚫 Забанить", callback_data=f"ban_{user.id}")]
+    ])
+    
+    await bot.send_message(ADMIN_ID, admin_text, reply_markup=ban_kb, parse_mode="HTML")
+    
+    await message.answer(
+        "✅ Благодарю Вас! Ваше обращение принято. Администрация свяжется с Вами в ближайшее время.",
+        reply_markup=main_kb
+    )
+
 # --- ОФОРМЛЕНИЕ ЗАКАЗА (ФИЛЬТР) ---
 @dp.message(F.text == "📝 Оформить заказ")
 async def order_start(message: Message, state: FSMContext):
     uid = message.from_user.id
-    last_order, banned, _ = get_user(uid)
+    last_order, banned, _, _ = get_user(uid)
 
     if banned:
         return
@@ -257,7 +332,7 @@ async def filter_study(call: CallbackQuery, state: FSMContext):
 @dp.callback_query(OrderForm.filter_q, F.data == "f_package")
 async def show_packages(call: CallbackQuery):
     uid = call.from_user.id
-    last_order, banned, _ = get_user(uid)
+    last_order, banned, _, _ = get_user(uid)
     if banned:
         await call.answer("Вы забанены.", show_alert=True)
         return
@@ -291,7 +366,7 @@ async def filter_back(call: CallbackQuery):
 @dp.callback_query(OrderForm.filter_q, F.data.startswith("pkg_"))
 async def package_selected(call: CallbackQuery, state: FSMContext):
     uid = call.from_user.id
-    last_order, banned, _ = get_user(uid)
+    last_order, banned, _, _ = get_user(uid)
     if banned:
         await call.answer("Вы забанены.", show_alert=True)
         return
@@ -345,7 +420,6 @@ async def get_description(message: Message, state: FSMContext):
     user = message.from_user
     package_info = f"\n🎁 <b>Пакет:</b> {data['package']}" if 'package' in data else ""
     
-    # Если это пакет (предоплата 0), сразу шлем админу
     if data.get('prepay_amount', 0) == 0:
         admin_text = (
             "📩 <b>Детали заказа от клиента</b>\n\n"
@@ -364,7 +438,6 @@ async def get_description(message: Message, state: FSMContext):
         )
         return
 
-    # Если это бизнес/учеба (предоплата 100)
     await state.update_data(description=text, user_id=uid)
     await state.set_state(OrderForm.waiting_prepayment)
     
