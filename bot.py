@@ -18,6 +18,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 # --- НАСТРОЙКИ ---
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 ADMIN_ID = int(os.environ.get("ADMIN_ID", 0))
+SBER_PHONE = "+7 953 547 92 00" # Твой номер Сбера
 
 logging.basicConfig(level=logging.INFO)
 bot = Bot(token=BOT_TOKEN)
@@ -70,6 +71,7 @@ def set_last_feedback(uid, ts):
 class OrderForm(StatesGroup):
     filter_q = State()
     description = State()
+    waiting_prepayment = State()
 
 class FeedbackForm(StatesGroup):
     waiting_feedback = State()
@@ -82,7 +84,7 @@ main_kb = ReplyKeyboardMarkup(
 
 def get_start_menu():
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🌟 Отзывы", url="https://t.me/sIideotziv")], # Твоя ссылка
+        [InlineKeyboardButton(text="🌟 Отзывы", url="https://t.me/sIideotziv")],
         [InlineKeyboardButton(text="✍️ Оставить отзыв", callback_data="leave_feedback")],
         [InlineKeyboardButton(text="⏱ Сроки выполнения", callback_data="menu_deadlines")]
     ])
@@ -90,8 +92,8 @@ def get_start_menu():
 
 def filter_keyboard():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="💼 Для бизнеса / работы", callback_data="f_ok")],
-        [InlineKeyboardButton(text="🎓 Для учёбы / защиты", callback_data="f_ok")],
+        [InlineKeyboardButton(text="💼 Для бизнеса / работы", callback_data="f_business")],
+        [InlineKeyboardButton(text="🎓 Для учёбы / защиты", callback_data="f_study")],
         [InlineKeyboardButton(text="📦 Пакет презентаций", callback_data="f_package")],
         [InlineKeyboardButton(text="👀 Просто интересно / посмотреть", callback_data="f_no")],
     ])
@@ -103,6 +105,11 @@ def package_keyboard():
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="f_back")]
     ])
 
+def prepay_keyboard():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="💳 Я внес(ла) предоплату", callback_data="prepay_done")]
+    ])
+
 # --- СТАРТ И МЕНЮ ---
 @dp.message(Command("start"))
 async def start(message: Message):
@@ -112,9 +119,10 @@ async def start(message: Message):
         return
     
     welcome_text = (
-        "👋 <b>Привет! Тут ты можешь заказать качественную презентацию под ключ.</b>\n\n"
-        "Я делаю слайды, которые не стыдно показать инвесторам, преподавателям или начальству.\n\n"
-        "👇 Ознакомься с информацией ниже, а когда будешь готов — жми кнопку <b>«📝 Оформить заказ»</b>."
+        "👋 <b>Здравствуйте! Рад(а) приветствовать Вас в моем боте.</b>\n\n"
+        "Здесь Вы можете заказать качественную презентацию под ключ. "
+        "Я создаю слайды, которые помогут Вам достойно выступить перед инвесторами, преподавателями или руководством.\n\n"
+        "👇 Ознакомьтесь с информацией ниже, а когда будете готовы — нажмите кнопку <b>«📝 Оформить заказ»</b>."
     )
     
     try:
@@ -124,16 +132,15 @@ async def start(message: Message):
         await message.answer_photo(
             photo=photo_file,
             caption=welcome_text,
-            reply_markup=get_start_menu(),
+            reply_markup=main_kb,
             parse_mode="HTML"
+        )
+        await message.answer(
+            "Пожалуйста, выберите нужное действие в меню ниже:",
+            reply_markup=get_start_menu()
         )
     except FileNotFoundError:
         await message.answer(welcome_text, reply_markup=get_start_menu(), parse_mode="HTML")
-
-    await message.answer(
-        "Для заказа используй кнопку ниже 👇",
-        reply_markup=main_kb
-    )
 
 # --- СРОКИ ---
 @dp.callback_query(F.data == "menu_deadlines")
@@ -142,7 +149,7 @@ async def show_deadlines(call: CallbackQuery):
         "<b>⏱ Сроки выполнения</b>\n\n"
         "Текстовые документы: <b>не более 1,5 часов</b>.\n"
         "Презентации: <b>не более 2 часов</b>.\n\n"
-        "Если нужно срочно — пиши, постараюсь помочь!"
+        "Если Вам нужно срочно — напишите, я постараюсь помочь в кратчайшие сроки."
     )
     
     try:
@@ -167,14 +174,15 @@ async def feedback_start(call: CallbackQuery, state: FSMContext):
     if now - last_feedback < COOLDOWN:
         left = COOLDOWN - (now - last_feedback)
         mins = left // 60 + 1
-        await call.answer(f"Ты уже оставлял отзыв недавно. Попробуй через ~{mins} мин.", show_alert=True)
+        await call.answer(f"Вы уже оставляли отзыв недавно. Пожалуйста, попробуйте через ~{mins} мин.", show_alert=True)
         return
 
     await state.set_state(FeedbackForm.waiting_feedback)
     await call.message.answer(
-        "✍️ <b>Напиши свой отзыв о презентации</b>\n\n"
-        "Можешь написать, что понравилось, что можно улучшить, или просто слова благодарности. "
-        "Я прочитаю и обязательно учту!"
+        "✍️ <b>Напишите Ваш отзыв о презентации</b>\n\n"
+        "Буду очень признателен(льна), если Вы поделитесь впечатлениями о работе. "
+        "Вы можете написать, что понравилось, а что можно улучшить. Мне важно Ваше мнение!",
+        parse_mode="HTML"
     )
     await call.answer()
 
@@ -186,7 +194,7 @@ async def feedback_receive(message: Message, state: FSMContext):
 
     if not text or len(text) < 5:
         await message.answer(
-            "Слишком короткий отзыв. Напиши хотя бы пару предложений.",
+            "Извините, отзыв слишком короткий. Пожалуйста, напишите хотя бы пару предложений.",
             reply_markup=main_kb
         )
         return
@@ -201,7 +209,7 @@ async def feedback_receive(message: Message, state: FSMContext):
     )
     await bot.send_message(ADMIN_ID, admin_text, parse_mode="HTML")
     await message.answer(
-        "Спасибо большое за отзыв! Мне очень важно твое мнение. 🙏",
+        "Огромное спасибо за Ваш отзыв! Мне очень приятно и важно знать Ваше мнение. 🙏",
         reply_markup=main_kb
     )
 
@@ -218,15 +226,33 @@ async def order_start(message: Message, state: FSMContext):
     if now - last_order < COOLDOWN:
         left = COOLDOWN - (now - last_order)
         mins = left // 60 + 1
-        await message.answer(f"Ты уже оставлял заявку недавно. Попробуй через ~{mins} мин.")
+        await message.answer(f"Вы уже оставляли заявку недавно. Пожалуйста, попробуйте через ~{mins} мин.")
         return
 
     await state.set_state(OrderForm.filter_q)
     await message.answer(
-        "Перед заявкой один короткий вопрос: <b>для чего нужна презентация?</b>",
+        "Для начала мне нужно понять Вашу задачу. <b>Для чего нужна презентация?</b>",
         reply_markup=filter_keyboard(),
         parse_mode="HTML"
     )
+
+@dp.callback_query(OrderForm.filter_q, F.data == "f_business")
+async def filter_business(call: CallbackQuery, state: FSMContext):
+    await state.update_data(prepay_amount=50)
+    await state.set_state(OrderForm.description)
+    await call.message.edit_text(
+        "💼 Отлично. Пожалуйста, опишите Ваш заказ: какая тема презентации, для кого она предназначена, в какие сроки нужна и есть ли особые пожелания по дизайну."
+    )
+    await call.answer()
+
+@dp.callback_query(OrderForm.filter_q, F.data == "f_study")
+async def filter_study(call: CallbackQuery, state: FSMContext):
+    await state.update_data(prepay_amount=50)
+    await state.set_state(OrderForm.description)
+    await call.message.edit_text(
+        "🎓 Отлично. Пожалуйста, опишите Ваш заказ: какая тема презентации, для какого предмета, в какие сроки нужна и есть ли особые пожелания."
+    )
+    await call.answer()
 
 @dp.callback_query(OrderForm.filter_q, F.data == "f_package")
 async def show_packages(call: CallbackQuery):
@@ -240,15 +266,15 @@ async def show_packages(call: CallbackQuery):
     if now - last_order < COOLDOWN:
         left = COOLDOWN - (now - last_order)
         mins = left // 60 + 1
-        await call.answer(f"Кулдаун! Жди еще ~{mins} мин.", show_alert=True)
+        await call.answer(f"Пожалуйста, подождите еще ~{mins} мин.", show_alert=True)
         return
 
     text = (
         "<b>📦 Пакеты презентаций</b>\n\n"
-        "Если тебе нужно сразу несколько презентаций, выгоднее взять пакет:\n\n"
+        "Если Вам нужно сразу несколько презентаций, выгоднее приобрести пакет:\n\n"
         "• <b>5 презентаций</b> — 1190 руб.\n"
         "• <b>10 презентаций</b> — 1990 руб.\n\n"
-        "Выбери подходящий вариант:"
+        "Пожалуйста, выберите подходящий вариант:"
     )
     await call.message.edit_text(text, reply_markup=package_keyboard(), parse_mode="HTML")
     await call.answer()
@@ -256,7 +282,7 @@ async def show_packages(call: CallbackQuery):
 @dp.callback_query(OrderForm.filter_q, F.data == "f_back")
 async def filter_back(call: CallbackQuery):
     await call.message.edit_text(
-        "Перед заявкой один короткий вопрос: <b>для чего нужна презентация?</b>",
+        "Для начала мне нужно понять Вашу задачу. <b>Для чего нужна презентация?</b>",
         reply_markup=filter_keyboard(),
         parse_mode="HTML"
     )
@@ -274,31 +300,19 @@ async def package_selected(call: CallbackQuery, state: FSMContext):
     if now - last_order < COOLDOWN:
         left = COOLDOWN - (now - last_order)
         mins = left // 60 + 1
-        await call.answer(f"Ты уже оставлял заявку недавно. Попробуй через ~{mins} мин.", show_alert=True)
+        await call.answer(f"Пожалуйста, подождите еще ~{mins} мин.", show_alert=True)
         return
 
     pkg = call.data.split("_")[1]
     package_name = f"{pkg} презентаций"
     
-    await state.update_data(package=package_name)
+    await state.update_data(package=package_name, prepay_amount=0)
     await state.set_state(OrderForm.description)
     set_last_order(uid, now)
-
-    user = call.from_user
-    admin_alert = (
-        "🔥 <b>КЛИЕНТ ВЫБРАЛ ПАКЕТ!</b>\n\n"
-        f"👤 {user.full_name} (@{user.username})\n"
-        f"🆔 <code>{user.id}</code>\n"
-        f"🎁 <b>Пакет:</b> {package_name}"
-    )
-    ban_kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🚫 Забанить", callback_data=f"ban_{user.id}")]
-    ])
-    await bot.send_message(ADMIN_ID, admin_alert, reply_markup=ban_kb, parse_mode="HTML")
     
     await call.message.edit_text(
-        f"Ты выбрал пакет: <b>{package_name}</b>.\n\n"
-        "Теперь опиши детали: какие темы презентаций, для кого, сроки, пожелания.",
+        f"Вы выбрали пакет: <b>{package_name}</b>.\n\n"
+        "Пожалуйста, опишите детали: какие темы презентаций, для кого они предназначены, в какие сроки нужны.",
         parse_mode="HTML"
     )
     await call.answer()
@@ -307,15 +321,7 @@ async def package_selected(call: CallbackQuery, state: FSMContext):
 async def filter_fail(call: CallbackQuery, state: FSMContext):
     await state.clear()
     await call.message.edit_text(
-        "Понял. Если понадобится презентация — возвращайся, я тут."
-    )
-    await call.answer()
-
-@dp.callback_query(OrderForm.filter_q, F.data == "f_ok")
-async def filter_pass(call: CallbackQuery, state: FSMContext):
-    await state.set_state(OrderForm.description)
-    await call.message.edit_text(
-        "Отлично. Теперь опиши заказ: что за презентация, тема, сроки, пожелания."
+        "Понятно. Если понадобится презентация — буду рад(а) помочь. Возвращайтесь!"
     )
     await call.answer()
 
@@ -329,7 +335,7 @@ async def get_description(message: Message, state: FSMContext):
 
     if not text or len(text) < 15:
         await message.answer(
-            "Слишком коротко. Опиши заказ подробнее (минимум пара предложений).",
+            "Извините, описание слишком короткое. Пожалуйста, расскажите о заказе подробнее (минимум пару предложений).",
             reply_markup=main_kb
         )
         return
@@ -338,22 +344,189 @@ async def get_description(message: Message, state: FSMContext):
 
     user = message.from_user
     package_info = f"\n🎁 <b>Пакет:</b> {data['package']}" if 'package' in data else ""
+    
+    # Если это пакет (предоплата 0), сразу шлем админу
+    if data.get('prepay_amount', 0) == 0:
+        admin_text = (
+            "📩 <b>Детали заказа от клиента</b>\n\n"
+            f"👤 {user.full_name} (@{user.username})\n"
+            f"🆔 <code>{user.id}</code>"
+            f"{package_info}\n\n"
+            f"📦 <b>ТЗ:</b>\n{text}"
+        )
+        ban_kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🚫 Забанить", callback_data=f"ban_{uid}")]
+        ])
+        await bot.send_message(ADMIN_ID, admin_text, reply_markup=ban_kb, parse_mode="HTML")
+        await message.answer(
+            "Благодарю Вас! Детали заказа получены. Я свяжусь с Вами в ближайшее время для уточнения деталей.",
+            reply_markup=main_kb
+        )
+        return
 
-    admin_text = (
-        "📩 <b>Детали заказа от клиента</b>\n\n"
-        f"👤 {user.full_name} (@{user.username})\n"
-        f"🆔 <code>{user.id}</code>"
-        f"{package_info}\n\n"
-        f"📦 <b>ТЗ:</b>\n{text}"
-    )
-    ban_kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🚫 Забанить", callback_data=f"ban_{uid}")]
-    ])
-    await bot.send_message(ADMIN_ID, admin_text, reply_markup=ban_kb, parse_mode="HTML")
+    # Если это бизнес/учеба (предоплата 50)
+    await state.update_data(description=text, user_id=uid)
+    await state.set_state(OrderForm.waiting_prepayment)
+    
     await message.answer(
-        "Готово! Детали заказа ушли, я свяжусь с тобой.",
+        f"Благодарю Вас! Ваше техническое задание принято в работу.\n\n"
+        f"Для подтверждения серьезности намерений и начала работы необходимо внести предоплату в размере <b>50 рублей</b>.\n\n"
+        f"💳 <b>Реквизиты для перевода:</b>\n"
+        f"СберБанк: <code>{SBER_PHONE}</code>\n\n"
+        f"После перевода, пожалуйста, нажмите кнопку ниже:",
+        reply_markup=prepay_keyboard(),
+        parse_mode="HTML"
+    )
+
+# --- ОБРАБОТКА ПРЕДОПЛАТЫ ---
+@dp.callback_query(OrderForm.waiting_prepayment, F.data == "prepay_done")
+async def prepay_done(call: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    await state.clear()
+    
+    user = call.from_user
+    
+    admin_text = (
+        "💰 <b>КЛИЕНТ ВНЕС ПРЕДОПЛАТУ 50 руб.</b>\n\n"
+        f"👤 {user.full_name} (@{user.username})\n"
+        f"🆔 <code>{user.id}</code>\n\n"
+        f"📦 <b>ТЗ:</b>\n{data['description']}"
+    )
+    
+    manage_kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Подтвердить предоплату", callback_data=f"admin_confirm_prepay_{user.id}")],
+        [InlineKeyboardButton(text="🚫 Забанить", callback_data=f"ban_{user.id}")]
+    ])
+    
+    await bot.send_message(ADMIN_ID, admin_text, reply_markup=manage_kb, parse_mode="HTML")
+    
+    await call.message.answer(
+        "✅ Благодарю Вас! Я проверяю поступление средств. Пожалуйста, ожидайте подтверждения.",
         reply_markup=main_kb
     )
+    await call.answer()
+
+# --- КНОПКИ АДМИНА (В ЛС) ---
+@dp.callback_query(F.data.startswith("admin_confirm_prepay_"))
+async def admin_confirm_prepay(call: CallbackQuery):
+    if call.from_user.id != ADMIN_ID:
+        await call.answer("Не для тебя кнопка :)", show_alert=True)
+        return
+    
+    target_uid = int(call.data.split("_")[3])
+    
+    await call.message.edit_reply_markup(reply_markup=None)
+    await call.message.answer(f"✅ Предоплата для {target_uid} подтверждена. Клиент уведомлен.")
+    
+    client_text = (
+        "🎉 <b>Предоплата успешно зачислена!</b>\n\n"
+        "Я приступил(а) к работе над Вашим заказом. Постараюсь выполнить все максимально быстро и качественно.\n\n"
+        "Как только работа будет готова, я пришлю Вам файлы и реквизиты для окончательной оплаты."
+    )
+    try:
+        await bot.send_message(target_uid, client_text, parse_mode="HTML")
+    except Exception as e:
+        await call.message.answer(f"Не удалось отправить сообщение клиенту: {e}")
+    
+    ready_kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📦 Заказ готов (выслать клиенту)", callback_data=f"admin_order_ready_{target_uid}")]
+    ])
+    await call.message.answer(
+        f"Когда работа будет закончена, нажмите кнопку ниже, чтобы уведомить клиента {target_uid}.",
+        reply_markup=ready_kb
+    )
+    await call.answer()
+
+@dp.callback_query(F.data.startswith("admin_order_ready_"))
+async def admin_order_ready(call: CallbackQuery, state: FSMContext):
+    if call.from_user.id != ADMIN_ID:
+        await call.answer("Не для тебя кнопка :)", show_alert=True)
+        return
+    
+    target_uid = int(call.data.split("_")[3])
+    
+    await call.message.edit_reply_markup(reply_markup=None)
+    await call.message.answer("Введите итоговую сумму к оплате (просто число):")
+    
+    await state.set_state("waiting_for_final_price")
+    await state.update_data(target_uid=target_uid)
+    await call.answer()
+
+@dp.message(F.text.regexp(r'^\d+$'))
+async def admin_input_price(message: Message, state: FSMContext):
+    current_state = await state.get_state()
+    if current_state != "waiting_for_final_price":
+        return
+    
+    if message.from_user.id != ADMIN_ID:
+        return
+        
+    price = message.text
+    data = await state.get_data()
+    target_uid = data['target_uid']
+    await state.clear()
+    
+    client_text = (
+        f"📦 <b>Ваш заказ готов!</b>\n\n"
+        f"Сумма к оплате остатка: <b>{price} руб.</b>\n\n"
+        f"💳 <b>Реквизиты для перевода:</b>\nСберБанк: <code>{SBER_PHONE}</code>\n\n"
+        f"После перевода, пожалуйста, нажмите кнопку ниже, чтобы я мог(ла) подтвердить получение:"
+    )
+    
+    pay_kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Я оплатил(а)", callback_data="full_pay_done")]
+    ])
+    
+    try:
+        await bot.send_message(target_uid, client_text, reply_markup=pay_kb, parse_mode="HTML")
+        await message.answer(f"✅ Клиенту {target_uid} отправлено уведомление о готовности с суммой {price} руб.")
+    except Exception as e:
+        await message.answer(f"Ошибка при отправке клиенту: {e}")
+
+@dp.callback_query(F.data == "full_pay_done")
+async def client_full_pay_done(call: CallbackQuery):
+    user = call.from_user
+    
+    admin_text = (
+        "💰 <b>КЛИЕНТ ОПЛАТИЛ ЗАКАЗ!</b>\n\n"
+        f"👤 {user.full_name} (@{user.username})\n"
+        f"🆔 <code>{user.id}</code>\n\n"
+        "Пожалуйста, проверьте поступление средств и подтвердите."
+    )
+    
+    confirm_kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Подтвердить полную оплату", callback_data=f"admin_confirm_full_{user.id}")]
+    ])
+    
+    await bot.send_message(ADMIN_ID, admin_text, reply_markup=confirm_kb, parse_mode="HTML")
+    
+    await call.message.answer(
+        "⏳ Благодарю Вас! Я проверяю поступление средств. Пожалуйста, ожидайте подтверждения.",
+        reply_markup=main_kb
+    )
+    await call.answer()
+
+@dp.callback_query(F.data.startswith("admin_confirm_full_"))
+async def admin_confirm_full(call: CallbackQuery):
+    if call.from_user.id != ADMIN_ID:
+        await call.answer("Не для тебя кнопка :)", show_alert=True)
+        return
+    
+    target_uid = int(call.data.split("_")[3])
+    
+    await call.message.edit_reply_markup(reply_markup=None)
+    await call.message.answer(f"✅ Полная оплата для {target_uid} подтверждена. Заказ закрыт!")
+    
+    client_text = (
+        "🎉 <b>Оплата получена! Ваш заказ полностью выполнен и закрыт.</b>\n\n"
+        "Благодарю Вас за доверие и сотрудничество! Буду рад(а) помочь снова. Если понадобится что-то еще — обращайтесь."
+    )
+    try:
+        await bot.send_message(target_uid, client_text, parse_mode="HTML")
+    except Exception as e:
+        await call.message.answer(f"Не удалось отправить клиенту: {e}")
+    
+    await call.answer()
 
 # --- БАН ---
 @dp.callback_query(F.data.startswith("ban_"))
