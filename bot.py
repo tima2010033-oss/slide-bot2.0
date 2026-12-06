@@ -27,7 +27,6 @@ COOLDOWN = 300  # Кулдаун 5 минут (в секундах)
 
 # --- БАЗА ДАННЫХ ---
 db = sqlite3.connect("bot.db")
-# Создаем таблицу с новой колонкой last_feedback
 try:
     db.execute("""CREATE TABLE IF NOT EXISTS users (
         user_id INTEGER PRIMARY KEY,
@@ -37,7 +36,6 @@ try:
     )""")
     db.commit()
 except sqlite3.OperationalError:
-    # Если старая база уже есть, добавляем колонку
     db.execute("ALTER TABLE users ADD COLUMN last_feedback INTEGER DEFAULT 0")
     db.commit()
 
@@ -173,7 +171,6 @@ async def feedback_start(call: CallbackQuery, state: FSMContext):
         return
 
     await state.set_state(FeedbackForm.waiting_feedback)
-    # ИСПОЛЬЗУЕМ answer ВМЕСТО edit_text (исправление ошибки)
     await call.message.answer(
         "✍️ <b>Напиши свой отзыв о презентации</b>\n\n"
         "Можешь написать, что понравилось, что можно улучшить, или просто слова благодарности. "
@@ -194,11 +191,9 @@ async def feedback_receive(message: Message, state: FSMContext):
         )
         return
 
-    # Ставим кулдаун на отзыв
     set_last_feedback(uid, int(time.time()))
 
     user = message.from_user
-    # Отправляем тебе ТОЛЬКО ник и текст (без юзернейма и айди)
     admin_text = (
         "🌟 <b>Новый отзыв!</b>\n\n"
         f"👤 <b>От кого:</b> {user.full_name}\n\n"
