@@ -27,20 +27,27 @@ COOLDOWN = 300  # Кулдаун 5 минут (в секундах)
 
 # --- БАЗА ДАННЫХ ---
 db = sqlite3.connect("bot.db")
-db.execute("""CREATE TABLE IF NOT EXISTS users (
-    user_id INTEGER PRIMARY KEY,
-    last_order INTEGER DEFAULT 0,
-    banned INTEGER DEFAULT 0
-)""")
-db.commit()
+# Создаем таблицу с новой колонкой last_feedback
+try:
+    db.execute("""CREATE TABLE IF NOT EXISTS users (
+        user_id INTEGER PRIMARY KEY,
+        last_order INTEGER DEFAULT 0,
+        banned INTEGER DEFAULT 0,
+        last_feedback INTEGER DEFAULT 0
+    )""")
+    db.commit()
+except sqlite3.OperationalError:
+    # Если старая база уже есть, добавляем колонку
+    db.execute("ALTER TABLE users ADD COLUMN last_feedback INTEGER DEFAULT 0")
+    db.commit()
 
 def get_user(uid):
-    cur = db.execute("SELECT last_order, banned FROM users WHERE user_id=?", (uid,))
+    cur = db.execute("SELECT last_order, banned, last_feedback FROM users WHERE user_id=?", (uid,))
     row = cur.fetchone()
     if not row:
         db.execute("INSERT INTO users (user_id) VALUES (?)", (uid,))
         db.commit()
-        return (0, 0)
+        return (0, 0, 0)
     return row
 
 def set_last_order(uid, ts):
@@ -55,10 +62,19 @@ def set_banned(uid, val):
                (uid, val, val))
     db.commit()
 
+def set_last_feedback(uid, ts):
+    db.execute("INSERT INTO users (user_id, last_feedback) VALUES (?, ?) "
+               "ON CONFLICT(user_id) DO UPDATE SET last_feedback=?",
+               (uid, ts, ts))
+    db.commit()
+
 # --- СОСТОЯНИЯ ---
 class OrderForm(StatesGroup):
     filter_q = State()
     description = State()
+
+class FeedbackForm(StatesGroup):
+    waiting_feedback = State()
 
 # --- КЛАВИАТУРЫ ---
 main_kb = ReplyKeyboardMarkup(
@@ -68,7 +84,8 @@ main_kb = ReplyKeyboardMarkup(
 
 def get_start_menu():
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="🌟 Отзывы", url="https://t.me/sIideotziv")], # <-- ЗАМЕНИ ССЫЛКУ
+        [InlineKeyboardButton(text="🌟 Отзывы", url="https://t.me/sIideotziv")], # Твоя ссылка
+        [InlineKeyboardButton(text="✍️ Оставить отзыв", callback_data="leave_feedback")],
         [InlineKeyboardButton(text="⏱ Сроки выполнения", callback_data="menu_deadlines")]
     ])
     return kb
@@ -92,7 +109,7 @@ def package_keyboard():
 @dp.message(Command("start"))
 async def start(message: Message):
     uid = message.from_user.id
-    _, banned = get_user(uid)
+    _, banned, _ = get_user(uid)
     if banned:
         return
     
@@ -102,7 +119,6 @@ async def start(message: Message):
         "👇 Ознакомься с информацией ниже, а когда будешь готов — жми кнопку <b>«📝 Оформить заказ»</b>."
     )
     
-    # Отправляем локальную картинку
     try:
         with open("start_photo.jpg", "rb") as f:
             photo_file = BufferedInputFile(f.read(), filename="start_photo.jpg")
@@ -114,7 +130,6 @@ async def start(message: Message):
             parse_mode="HTML"
         )
     except FileNotFoundError:
-        # Если картинки нет, бот просто отправит текст
         await message.answer(welcome_text, reply_markup=get_start_menu(), parse_mode="HTML")
 
     await message.answer(
@@ -141,11 +156,64 @@ async def show_deadlines(call: CallbackQuery):
         
     await call.answer()
 
+# --- ОСТАВИТЬ ОТЗЫВ ---
+@dp.callback_query(F.data == "leave_feedback")
+async def feedback_start(call: CallbackQuery, state: FSMContext):
+    uid = call.from_user.id
+    _, banned, last_feedback = get_user(uid)
+    if banned:
+        await call.answer("Вы забанены.", show_alert=True)
+        return
+
+    now = int(time.time())
+    if now - last_feedback < COOLDOWN:
+        left = COOLDOWN - (now - last_feedback)
+        mins = left // 60 + 1
+        await call.answer(f"Ты уже оставлял отзыв недавно. Попробуй через ~{mins} мин.", show_alert=True)
+        return
+
+    await state.set_state(FeedbackForm.waiting_feedback)
+    await call.message.edit_text(
+        "✍️ <b>Напиши свой отзыв о презентации</b>\n\n"
+        "Можешь написать, что понравилось, что можно улучшить, или просто слова благодарности. "
+        "Я прочитаю и обязательно учту!"
+    )
+    await call.answer()
+
+@dp.message(FeedbackForm.waiting_feedback)
+async def feedback_receive(message: Message, state: FSMContext):
+    uid = message.from_user.id
+    text = message.text
+    await state.clear()
+
+    if not text or len(text) < 5:
+        await message.answer(
+            "Слишком короткий отзыв. Напиши хотя бы пару предложений.",
+            reply_markup=main_kb
+        )
+        return
+
+    # Ставим кулдаун на отзыв
+    set_last_feedback(uid, int(time.time()))
+
+    user = message.from_user
+    # Отправляем тебе ТОЛЬКО ник и текст (без юзернейма и айди)
+    admin_text = (
+        "🌟 <b>Новый отзыв!</b>\n\n"
+        f"👤 <b>От кого:</b> {user.full_name}\n\n"
+        f"💬 <b>Текст отзыва:</b>\n{text}"
+    )
+    await bot.send_message(ADMIN_ID, admin_text, parse_mode="HTML")
+    await message.answer(
+        "Спасибо большое за отзыв! Мне очень важно твое мнение. 🙏",
+        reply_markup=main_kb
+    )
+
 # --- ОФОРМЛЕНИЕ ЗАКАЗА (ФИЛЬТР) ---
 @dp.message(F.text == "📝 Оформить заказ")
 async def order_start(message: Message, state: FSMContext):
     uid = message.from_user.id
-    last_order, banned = get_user(uid)
+    last_order, banned, _ = get_user(uid)
 
     if banned:
         return
@@ -167,7 +235,7 @@ async def order_start(message: Message, state: FSMContext):
 @dp.callback_query(OrderForm.filter_q, F.data == "f_package")
 async def show_packages(call: CallbackQuery):
     uid = call.from_user.id
-    last_order, banned = get_user(uid)
+    last_order, banned, _ = get_user(uid)
     if banned:
         await call.answer("Вы забанены.", show_alert=True)
         return
@@ -201,7 +269,7 @@ async def filter_back(call: CallbackQuery):
 @dp.callback_query(OrderForm.filter_q, F.data.startswith("pkg_"))
 async def package_selected(call: CallbackQuery, state: FSMContext):
     uid = call.from_user.id
-    last_order, banned = get_user(uid)
+    last_order, banned, _ = get_user(uid)
     if banned:
         await call.answer("Вы забанены.", show_alert=True)
         return
