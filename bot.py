@@ -99,15 +99,26 @@ def get_order_status(uid):
     cur = db.execute("SELECT status, price FROM orders WHERE user_id=?", (uid,))
     return cur.fetchone()
 
+# --- ОБНОВЛЕННАЯ ФУНКЦИЯ РЕФЕРАЛОВ (С ЗАЩИТОЙ ОТ НАКРУТКИ) ---
 def register_referral(new_uid, ref_uid):
-    if new_uid == ref_uid: return
+    # 1. Защита: нельзя пригласить самого себя
+    if new_uid == ref_uid: 
+        return None
+    
+    # 2. Защита: проверяем, не зарегистрирован ли этот пользователь уже как чей-то реферал
     cur = db.execute("SELECT referrer_id FROM users WHERE user_id=?", (new_uid,))
-    if cur.fetchone()[0] != 0: return
+    row = cur.fetchone()
+    if row and row[0] != 0: 
+        return None # Если у него уже есть пригласивший, второй раз не засчитываем
 
+    # 3. Записываем реферера новому пользователю
     db.execute("UPDATE users SET referrer_id=? WHERE user_id=?", (ref_uid, new_uid))
+    
+    # 4. Увеличиваем счетчик приглашенных у того, кто пригласил
     db.execute("UPDATE users SET invited_count = invited_count + 1 WHERE user_id=?", (ref_uid,))
     db.commit()
 
+    # 5. Проверяем, набрал ли он 5 человек для скидки 20%
     cur = db.execute("SELECT invited_count, discount FROM users WHERE user_id=?", (ref_uid,))
     invited_count, discount = cur.fetchone()
     
@@ -198,13 +209,18 @@ async def start_ref(message: Message, command: CommandObject):
     uid = message.from_user.id
     update_user_info(uid, message.from_user.full_name, message.from_user.username)
     ref_arg = command.args
+    
     if ref_arg and ref_arg.startswith("ref_"):
-        ref_uid = int(ref_arg.split("_")[1])
-        discount_status = register_referral(uid, ref_uid)
-        if discount_status == "20":
-            try:
-                await bot.send_message(ref_uid, "🎉 <b>Поздравляем!</b>\n\nВы пригласили 5 друзей и получаете <b>скидку 20%</b> на следующую презентацию!", parse_mode="HTML")
-            except: pass
+        try:
+            ref_uid = int(ref_arg.split("_")[1])
+            discount_status = register_referral(uid, ref_uid)
+            if discount_status == "20":
+                try:
+                    await bot.send_message(ref_uid, "🎉 <b>Поздравляем!</b>\n\nВы пригласили 5 друзей и получаете <b>скидку 20%</b> на следующую презентацию!", parse_mode="HTML")
+                except: pass
+        except:
+            pass
+
     _, banned, _, _, _, _, _ = get_user(uid)
     if banned: return
     await message.answer("👋 Здравствуйте! Вы попали в бота по приглашению друга. Добро пожаловать!", reply_markup=main_kb)
@@ -229,26 +245,42 @@ async def start(message: Message):
     except FileNotFoundError:
         await message.answer(welcome_text, reply_markup=get_start_menu(), parse_mode="HTML")
 
-# --- НОВАЯ КОМАНДА ДЛЯ АДМИНА: СПИСОК СКИДОК ---
+# --- АДМИН КОМАНДЫ ---
 @dp.message(Command("discounts"))
 async def show_discounts(message: Message):
     if message.from_user.id != ADMIN_ID: return
-    
     cur = db.execute("SELECT user_id, name, username, invited_count, discount FROM users WHERE discount > 0 ORDER BY discount DESC")
     users = cur.fetchall()
-    
     if not users:
-        await message.answer("Пока ни у кого нет скидок (нет активных рефералов).")
+        await message.answer("Пока ни у кого нет скидок.")
         return
-        
     text = "🎁 <b>Список клиентов со скидками:</b>\n\n"
     for uid, name, username, invited, discount in users:
-        text += f"👤 <b>{name}</b> (@{username})\n"
-        text += f"🆔 <code>{uid}</code>\n"
-        text += f"👥 Приглашено: {invited} чел.\n"
-        text += f"💰 Скидка: <b>{discount}%</b>\n\n"
-        
+        text += f"👤 <b>{name}</b> (@{username})\n🆔 <code>{uid}</code>\n👥 Приглашено: {invited} чел.\n💰 Скидка: <b>{discount}%</b>\n\n"
     await message.answer(text, parse_mode="HTML")
+
+@dp.message(Command("bans"))
+async def show_bans(message: Message):
+    if message.from_user.id != ADMIN_ID: return
+    cur = db.execute("SELECT user_id, name, username FROM users WHERE banned=1")
+    bans = cur.fetchall()
+    if not bans:
+        await message.answer("Список забаненных пуст.")
+        return
+    text = "<b>🚫 Забаненные пользователи:</b>\n\n"
+    kb = InlineKeyboardMarkup(inline_keyboard=[])
+    for uid, name, username in bans:
+        text += f"👤 {name} (@{username}) | ID: <code>{uid}</code>\n"
+        kb.inline_keyboard.append([InlineKeyboardButton(text=f"Разбанить {name}", callback_data=f"unban_{uid}")])
+    await message.answer(text, reply_markup=kb, parse_mode="HTML")
+
+@dp.callback_query(F.data.startswith("unban_"))
+async def unban_user(call: CallbackQuery):
+    if call.from_user.id != ADMIN_ID: return
+    target = int(call.data.split("_")[1])
+    set_banned(target, 0)
+    await call.message.edit_text(f"✅ Пользователь {target} разбанен.")
+    await call.answer("Готово")
 
 # --- РЕФЕРАЛЬНОЕ МЕНЮ ---
 @dp.callback_query(F.data == "referral_menu")
@@ -298,30 +330,6 @@ async def my_order_status(call: CallbackQuery):
         text += "✅ <b>Завершен.</b>"
     await call.message.answer(text, parse_mode="HTML")
     await call.answer()
-
-# --- БАНЫ ---
-@dp.message(Command("bans"))
-async def show_bans(message: Message):
-    if message.from_user.id != ADMIN_ID: return
-    cur = db.execute("SELECT user_id, name, username FROM users WHERE banned=1")
-    bans = cur.fetchall()
-    if not bans:
-        await message.answer("Список забаненных пуст.")
-        return
-    text = "<b>🚫 Забаненные пользователи:</b>\n\n"
-    kb = InlineKeyboardMarkup(inline_keyboard=[])
-    for uid, name, username in bans:
-        text += f"👤 {name} (@{username}) | ID: <code>{uid}</code>\n"
-        kb.inline_keyboard.append([InlineKeyboardButton(text=f"Разбанить {name}", callback_data=f"unban_{uid}")])
-    await message.answer(text, reply_markup=kb, parse_mode="HTML")
-
-@dp.callback_query(F.data.startswith("unban_"))
-async def unban_user(call: CallbackQuery):
-    if call.from_user.id != ADMIN_ID: return
-    target = int(call.data.split("_")[1])
-    set_banned(target, 0)
-    await call.message.edit_text(f"✅ Пользователь {target} разбанен.")
-    await call.answer("Готово")
 
 # --- СРОКИ, ОТЗЫВЫ, ПОДДЕРЖКА ---
 @dp.callback_query(F.data == "menu_deadlines")
@@ -425,7 +433,7 @@ async def filter_fail(call: CallbackQuery, state: FSMContext):
     await state.clear()
     await call.message.edit_text("Понятно. Возвращайтесь!")
 
-# --- ПРИЕМ ТЕКСТА ИЛИ ФАЙЛОВ (С ОТОБРАЖЕНИЕМ СКИДКИ) ---
+# --- ПРИЕМ ТЕКСТА ИЛИ ФАЙЛОВ ---
 @dp.message(OrderForm.description)
 async def get_description(message: Message, state: FSMContext):
     uid = message.from_user.id
@@ -440,8 +448,6 @@ async def get_description(message: Message, state: FSMContext):
     await state.clear()
 
     user = message.from_user
-    
-    # Получаем скидку клиента
     _, _, _, _, _, _, discount = get_user(uid)
     discount_tag = f"\n\n🎁 <b>У КЛИЕНТА СКИДКА {discount}%</b> 🎁" if discount > 0 else ""
     
@@ -469,7 +475,7 @@ async def get_description(message: Message, state: FSMContext):
         reply_markup=prepay_keyboard(), parse_mode="HTML"
     )
 
-# --- ПРЕДОПЛАТА (С ОТОБРАЖЕНИЕМ СКИДКИ) ---
+# --- ПРЕДОПЛАТА ---
 @dp.callback_query(OrderForm.waiting_prepayment, F.data == "prepay_done")
 async def prepay_done(call: CallbackQuery, state: FSMContext):
     data = await state.get_data()
