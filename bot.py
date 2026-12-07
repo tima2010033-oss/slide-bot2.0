@@ -145,6 +145,9 @@ class FeedbackForm(StatesGroup):
 class SupportForm(StatesGroup):
     waiting_support = State()
 
+class AdminBroadcast(StatesGroup):
+    waiting_text = State()
+
 # --- КЛАВИАТУРЫ ---
 main_kb = ReplyKeyboardMarkup(
     keyboard=[[KeyboardButton(text="📝 Оформить заказ")]],
@@ -255,16 +258,14 @@ async def start(message: Message):
     except FileNotFoundError:
         await message.answer(welcome_text, reply_markup=get_start_menu(), parse_mode="HTML")
 
-# --- НОВАЯ КОМАНДА ДЛЯ АДМИНА: СПИСОК ЗАКАЗОВ ---
+# --- НОВЫЕ АДМИН-КОМАНДЫ ---
 @dp.message(Command("orders"))
 async def show_orders(message: Message):
     if message.from_user.id != ADMIN_ID: return
-    
     orders = get_all_active_orders()
     if not orders:
         await message.answer("Сейчас нет активных заказов.")
         return
-        
     text = "📋 <b>Список активных заказов:</b>\n\n"
     for uid, name, username, status, price in orders:
         text += f"👤 <b>{name}</b> (@{username}) | ID: <code>{uid}</code>\n"
@@ -272,8 +273,6 @@ async def show_orders(message: Message):
         if status == "Готов, ожидает оплаты":
             text += f"💰 Сумма: <b>{price} руб.</b>\n"
         text += "\n"
-        
-        # Создаем кнопки для каждого заказа
         if status == "Ожидает предоплаты":
             kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"✅ Подтвердить предоплату ({name})", callback_data=f"admin_confirm_prepay_{uid}")]])
         elif status == "В работе":
@@ -282,11 +281,141 @@ async def show_orders(message: Message):
             kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"✅ Подтвердить оплату ({name})", callback_data=f"admin_confirm_full_{uid}")]])
         else:
             kb = None
-            
         await message.answer(text, reply_markup=kb, parse_mode="HTML")
-        text = "" # Очищаем текст для следующего сообщения
+        text = ""
 
-# --- ВАЖНАЯ ИНФОРМАЦИЯ ---
+@dp.message(Command("stats"))
+async def show_stats(message: Message):
+    if message.from_user.id != ADMIN_ID: return
+    
+    total_users = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    active_orders = db.execute("SELECT COUNT(*) FROM orders WHERE status != 'Завершен'").fetchone()[0]
+    completed_orders = db.execute("SELECT COUNT(*) FROM orders WHERE status = 'Завершен'").fetchone()[0]
+    discounts_count = db.execute("SELECT COUNT(*) FROM users WHERE discount > 0").fetchone()[0]
+    banned_count = db.execute("SELECT COUNT(*) FROM users WHERE banned = 1").fetchone()[0]
+    
+    text = (
+        "📊 <b>Статистика бота:</b>\n\n"
+        f"👥 Всего пользователей: <b>{total_users}</b>\n"
+        f"🔄 Активных заказов: <b>{active_orders}</b>\n"
+        f"✅ Завершено заказов: <b>{completed_orders}</b>\n"
+        f"🎁 Людей со скидкой: <b>{discounts_count}</b>\n"
+        f"🚫 Забанено: <b>{banned_count}</b>"
+    )
+    await message.answer(text, parse_mode="HTML")
+
+@dp.message(Command("find"))
+async def find_user(message: Message):
+    if message.from_user.id != ADMIN_ID: return
+    args = message.text.split()
+    if len(args) < 2:
+        await message.answer("Использование: <code>/find ID</code> или <code>/find @username</code>", parse_mode="HTML")
+        return
+        
+    query = args[1].replace("@", "")
+    
+    if query.isdigit():
+        cur = db.execute("SELECT user_id, name, username, discount, banned, referrer_id FROM users WHERE user_id=?", (int(query),))
+    else:
+        cur = db.execute("SELECT user_id, name, username, discount, banned, referrer_id FROM users WHERE username=?", (query,))
+        
+    user = cur.fetchone()
+    if not user:
+        await message.answer("Пользователь не найден.")
+        return
+        
+    uid, name, username, discount, banned, referrer_id = user
+    order = get_order_status(uid)
+    
+    text = (
+        f"👤 <b>Информация о клиенте:</b>\n\n"
+        f"Имя: <b>{name}</b>\n"
+        f"Юзернейм: @{username}\n"
+        f"ID: <code>{uid}</code>\n"
+        f"Скидка: <b>{discount}%</b>\n"
+        f"Статус: {'🚫 Забанен' if banned else '✅ Активен'}\n"
+        f"Пригласил людей: {db.execute('SELECT invited_count FROM users WHERE user_id=?', (uid,)).fetchone()[0]}\n"
+    )
+    if order:
+        text += f"📦 Заказ: <b>{order[0]}</b> (Сумма: {order[1]} руб.)\n"
+    else:
+        text += "📦 Активных заказов нет.\n"
+        
+    await message.answer(text, parse_mode="HTML")
+
+@dp.message(Command("reset"))
+async def reset_cooldown(message: Message):
+    if message.from_user.id != ADMIN_ID: return
+    args = message.text.split()
+    if len(args) < 2 or not args[1].isdigit():
+        await message.answer("Использование: <code>/reset ID</code>", parse_mode="HTML")
+        return
+    target_uid = int(args[1])
+    set_last_order(target_uid, 0)
+    set_last_feedback(target_uid, 0)
+    set_last_support(target_uid, 0)
+    await message.answer(f"✅ Все кулдауны для пользователя {target_uid} сброшены.")
+
+@dp.message(Command("broadcast"))
+async def broadcast_start(message: Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID: return
+    await state.set_state(AdminBroadcast.waiting_text)
+    await message.answer("Введите текст для рассылки всем пользователям:")
+
+@dp.message(AdminBroadcast.waiting_text)
+async def broadcast_send(message: Message, state: FSMContext):
+    if message.from_user.id != ADMIN_ID: return
+    text = message.text
+    await state.clear()
+    
+    users = db.execute("SELECT user_id FROM users WHERE banned = 0").fetchall()
+    success = 0
+    fail = 0
+    
+    await message.answer(f"Начинаю рассылку для {len(users)} пользователей...")
+    
+    for (uid,) in users:
+        try:
+            await bot.send_message(uid, text)
+            success += 1
+            await asyncio.sleep(0.05) # Защита от блокировки Telegram
+        except:
+            fail += 1
+            
+    await message.answer(f"✅ Рассылка завершена!\nУспешно: {success}\nОшибок: {fail}")
+
+@dp.message(Command("work"))
+async def show_work(message: Message):
+    if message.from_user.id != ADMIN_ID: return
+    cur = db.execute("SELECT o.user_id, u.name, u.username FROM orders o JOIN users u ON o.user_id = u.user_id WHERE o.status = 'В работе'")
+    work_orders = cur.fetchall()
+    
+    if not work_orders:
+        await message.answer("Нет заказов в работе.")
+        return
+        
+    text = "⚙️ <b>Заказы в работе:</b>\n\n"
+    for uid, name, username in work_orders:
+        text += f"👤 {name} (@{username}) | <code>{uid}</code>\n"
+    await message.answer(text, parse_mode="HTML")
+
+@dp.message(Command("help"))
+async def show_help(message: Message):
+    if message.from_user.id != ADMIN_ID: return
+    text = (
+        "🛠 <b>Админ-команды:</b>\n\n"
+        "/orders — Список всех активных заказов\n"
+        "/work — Только те, что в работе\n"
+        "/stats — Статистика бота\n"
+        "/find ID или @username — Найти клиента\n"
+        "/reset ID — Сбросить кулдаун\n"
+        "/broadcast — Сделать рассылку\n"
+        "/bans — Список забаненных\n"
+        "/discounts — Кто имеет скидку"
+    )
+    await message.answer(text, parse_mode="HTML")
+
+# --- ОСТАЛЬНЫЕ ОБРАБОТЧИКИ (ВАЖНАЯ ИНФО, СКИДКИ, БАНЫ, ПОДДЕРЖКА) ---
 @dp.callback_query(F.data == "important_info")
 async def show_important_info(call: CallbackQuery):
     text = (
@@ -315,7 +444,6 @@ async def show_important_info(call: CallbackQuery):
     await call.message.answer(text, parse_mode="HTML")
     await call.answer()
 
-# --- АДМИН КОМАНДЫ: СКИДКИ И БАНЫ ---
 @dp.message(Command("discounts"))
 async def show_discounts(message: Message):
     if message.from_user.id != ADMIN_ID: return
