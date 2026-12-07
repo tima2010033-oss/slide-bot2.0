@@ -99,26 +99,19 @@ def get_order_status(uid):
     cur = db.execute("SELECT status, price FROM orders WHERE user_id=?", (uid,))
     return cur.fetchone()
 
-# --- ОБНОВЛЕННАЯ ФУНКЦИЯ РЕФЕРАЛОВ (С ЗАЩИТОЙ ОТ НАКРУТКИ) ---
 def register_referral(new_uid, ref_uid):
-    # 1. Защита: нельзя пригласить самого себя
     if new_uid == ref_uid: 
         return None
     
-    # 2. Защита: проверяем, не зарегистрирован ли этот пользователь уже как чей-то реферал
     cur = db.execute("SELECT referrer_id FROM users WHERE user_id=?", (new_uid,))
     row = cur.fetchone()
     if row and row[0] != 0: 
-        return None # Если у него уже есть пригласивший, второй раз не засчитываем
+        return None 
 
-    # 3. Записываем реферера новому пользователю
     db.execute("UPDATE users SET referrer_id=? WHERE user_id=?", (ref_uid, new_uid))
-    
-    # 4. Увеличиваем счетчик приглашенных у того, кто пригласил
     db.execute("UPDATE users SET invited_count = invited_count + 1 WHERE user_id=?", (ref_uid,))
     db.commit()
 
-    # 5. Проверяем, набрал ли он 5 человек для скидки 20%
     cur = db.execute("SELECT invited_count, discount FROM users WHERE user_id=?", (ref_uid,))
     invited_count, discount = cur.fetchone()
     
@@ -203,27 +196,37 @@ async def reminder_task():
                     set_last_order(uid, 0)
                 except: pass
 
-# --- СТАРТ ---
+# --- СТАРТ (С ЗАЩИТОЙ ОТ СВОЕЙ ССЫЛКИ) ---
 @dp.message(CommandStart(deep_link=True))
 async def start_ref(message: Message, command: CommandObject):
     uid = message.from_user.id
     update_user_info(uid, message.from_user.full_name, message.from_user.username)
     ref_arg = command.args
     
+    is_self_referral = False
+    
     if ref_arg and ref_arg.startswith("ref_"):
         try:
             ref_uid = int(ref_arg.split("_")[1])
-            discount_status = register_referral(uid, ref_uid)
-            if discount_status == "20":
-                try:
-                    await bot.send_message(ref_uid, "🎉 <b>Поздравляем!</b>\n\nВы пригласили 5 друзей и получаете <b>скидку 20%</b> на следующую презентацию!", parse_mode="HTML")
-                except: pass
+            if ref_uid == uid:
+                is_self_referral = True
+            else:
+                discount_status = register_referral(uid, ref_uid)
+                if discount_status == "20":
+                    try:
+                        await bot.send_message(ref_uid, "🎉 <b>Поздравляем!</b>\n\nВы пригласили 5 друзей и получаете <b>скидку 20%</b> на следующую презентацию!", parse_mode="HTML")
+                    except: pass
         except:
             pass
 
     _, banned, _, _, _, _, _ = get_user(uid)
     if banned: return
-    await message.answer("👋 Здравствуйте! Вы попали в бота по приглашению друга. Добро пожаловать!", reply_markup=main_kb)
+    
+    if is_self_referral:
+        await message.answer("😉 <b>Ого, это же ваша собственная ссылка!</b>\n\nХитро, но так рефералы не засчитываются. Перешлите её друзьям, чтобы получить скидку!", parse_mode="HTML")
+    else:
+        await message.answer("👋 Здравствуйте! Вы попали в бота по приглашению друга. Добро пожаловать!", reply_markup=main_kb)
+        
     await message.answer("Выберите действие:", reply_markup=get_start_menu())
 
 @dp.message(CommandStart())
