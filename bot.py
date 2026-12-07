@@ -149,13 +149,21 @@ main_kb = ReplyKeyboardMarkup(
 
 def get_start_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📊 Мой заказ", callback_data="my_order")],
-        [InlineKeyboardButton(text="🎁 Приведи друга", callback_data="referral_menu")],
-        [InlineKeyboardButton(text="🌟 Отзывы", url="https://t.me/sIideotziv")],
-        [InlineKeyboardButton(text="✍️ Оставить отзыв", callback_data="leave_feedback")],
-        [InlineKeyboardButton(text="⏱ Сроки выполнения", callback_data="menu_deadlines")],
-        [InlineKeyboardButton(text="❗ Важная информация", callback_data="important_info")],
-        [InlineKeyboardButton(text="🆘 Тех. поддержка", callback_data="support_start")]
+        [
+            InlineKeyboardButton(text="📊 Мой заказ", callback_data="my_order"),
+            InlineKeyboardButton(text="🎁 Приведи друга", callback_data="referral_menu")
+        ],
+        [
+            InlineKeyboardButton(text="🌟 Отзывы", url="https://t.me/sIideotziv"),
+            InlineKeyboardButton(text="✍️ Оставить отзыв", callback_data="leave_feedback")
+        ],
+        [
+            InlineKeyboardButton(text="⏱ Сроки", callback_data="menu_deadlines"),
+            InlineKeyboardButton(text="❗ Важная информация", callback_data="important_info")
+        ],
+        [
+            InlineKeyboardButton(text="🆘 Тех. поддержка", callback_data="support_start")
+        ]
     ])
 
 def filter_keyboard():
