@@ -100,13 +100,10 @@ def get_order_status(uid):
     return cur.fetchone()
 
 def register_referral(new_uid, ref_uid):
-    if new_uid == ref_uid: 
-        return None
-    
+    if new_uid == ref_uid: return None
     cur = db.execute("SELECT referrer_id FROM users WHERE user_id=?", (new_uid,))
     row = cur.fetchone()
-    if row and row[0] != 0: 
-        return None 
+    if row and row[0] != 0: return None 
 
     db.execute("UPDATE users SET referrer_id=? WHERE user_id=?", (ref_uid, new_uid))
     db.execute("UPDATE users SET invited_count = invited_count + 1 WHERE user_id=?", (ref_uid,))
@@ -157,6 +154,7 @@ def get_start_menu():
         [InlineKeyboardButton(text="🌟 Отзывы", url="https://t.me/sIideotziv")],
         [InlineKeyboardButton(text="✍️ Оставить отзыв", callback_data="leave_feedback")],
         [InlineKeyboardButton(text="⏱ Сроки выполнения", callback_data="menu_deadlines")],
+        [InlineKeyboardButton(text="❗ Важная информация", callback_data="important_info")],
         [InlineKeyboardButton(text="🆘 Тех. поддержка", callback_data="support_start")]
     ])
 
@@ -196,13 +194,12 @@ async def reminder_task():
                     set_last_order(uid, 0)
                 except: pass
 
-# --- СТАРТ (С ЗАЩИТОЙ ОТ СВОЕЙ ССЫЛКИ) ---
+# --- СТАРТ ---
 @dp.message(CommandStart(deep_link=True))
 async def start_ref(message: Message, command: CommandObject):
     uid = message.from_user.id
     update_user_info(uid, message.from_user.full_name, message.from_user.username)
     ref_arg = command.args
-    
     is_self_referral = False
     
     if ref_arg and ref_arg.startswith("ref_"):
@@ -216,8 +213,7 @@ async def start_ref(message: Message, command: CommandObject):
                     try:
                         await bot.send_message(ref_uid, "🎉 <b>Поздравляем!</b>\n\nВы пригласили 5 друзей и получаете <b>скидку 20%</b> на следующую презентацию!", parse_mode="HTML")
                     except: pass
-        except:
-            pass
+        except: pass
 
     _, banned, _, _, _, _, _ = get_user(uid)
     if banned: return
@@ -226,7 +222,6 @@ async def start_ref(message: Message, command: CommandObject):
         await message.answer("😉 <b>Ого, это же ваша собственная ссылка!</b>\n\nХитро, но так рефералы не засчитываются. Перешлите её друзьям, чтобы получить скидку!", parse_mode="HTML")
     else:
         await message.answer("👋 Здравствуйте! Вы попали в бота по приглашению друга. Добро пожаловать!", reply_markup=main_kb)
-        
     await message.answer("Выберите действие:", reply_markup=get_start_menu())
 
 @dp.message(CommandStart())
@@ -247,6 +242,35 @@ async def start(message: Message):
         await message.answer("Пожалуйста, выберите нужное действие в меню ниже:", reply_markup=get_start_menu())
     except FileNotFoundError:
         await message.answer(welcome_text, reply_markup=get_start_menu(), parse_mode="HTML")
+
+# --- ВАЖНАЯ ИНФОРМАЦИЯ ---
+@dp.callback_query(F.data == "important_info")
+async def show_important_info(call: CallbackQuery):
+    text = (
+        "❗ <b>Важная информация перед заказом</b>\n\n"
+        
+        "💸 <b>По поводу цены:</b>\n"
+        "Итоговая стоимость зависит от количества слайдов, сложности дизайна и сроков. Чем больше слайдов и чем быстрее нужно — тем выше цена. Я всегда говорю финальную сумму до начала работы.\n\n"
+        
+        "✏️ <b>Насчет правок:</b>\n"
+        "Мы вносим правки абсолютно <b>бесплатно</b>, пока вы не скажете, что результат вас полностью устраивает.\n\n"
+        
+        "📁 <b>Про исходники:</b>\n"
+        "По умолчанию отдаю готовую презентацию в PDF. Если нужен файл PowerPoint (.pptx) для редактирования — напишите об этом в ТЗ при заказе.\n\n"
+        
+        "🎁 <b>Насчет пакетов презентаций:</b>\n"
+        "Вся наша команда (нас двое) работает над вашим заказом. Пакет у нас работает по системе: вы покупаете основную презентацию, и <b>следующие 5 слайдов к ней идут абсолютно бесплатно!</b> Это отличный способ сделать объемную работу выгоднее.\n\n"
+        
+        "🤝 <b>Насчет предоплаты и отмены:</b>\n"
+        "Предоплата (100 руб.) — это резерв времени. Если вы передумали уже ПОСЛЕ того, как мы сделали презентацию — предоплата не возвращается. Это честно: мы потратили свое время и силы на ваш заказ.\n\n"
+        
+        "💬 <b>Связь:</b>\n"
+        "Иногда мы можем отвечать не мгновенно (ночью или когда рисуем слайды). Все вопросы решаем в чате, либо через тех. поддержку.\n\n"
+        
+        "Надеемся на понимание! ✊"
+    )
+    await call.message.answer(text, parse_mode="HTML")
+    await call.answer()
 
 # --- АДМИН КОМАНДЫ ---
 @dp.message(Command("discounts"))
