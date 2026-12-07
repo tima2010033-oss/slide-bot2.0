@@ -99,6 +99,10 @@ def get_order_status(uid):
     cur = db.execute("SELECT status, price FROM orders WHERE user_id=?", (uid,))
     return cur.fetchone()
 
+def get_all_active_orders():
+    cur = db.execute("SELECT o.user_id, u.name, u.username, o.status, o.price FROM orders o JOIN users u ON o.user_id = u.user_id WHERE o.status != 'Завершен'")
+    return cur.fetchall()
+
 def register_referral(new_uid, ref_uid):
     if new_uid == ref_uid: return None
     cur = db.execute("SELECT referrer_id FROM users WHERE user_id=?", (new_uid,))
@@ -251,6 +255,37 @@ async def start(message: Message):
     except FileNotFoundError:
         await message.answer(welcome_text, reply_markup=get_start_menu(), parse_mode="HTML")
 
+# --- НОВАЯ КОМАНДА ДЛЯ АДМИНА: СПИСОК ЗАКАЗОВ ---
+@dp.message(Command("orders"))
+async def show_orders(message: Message):
+    if message.from_user.id != ADMIN_ID: return
+    
+    orders = get_all_active_orders()
+    if not orders:
+        await message.answer("Сейчас нет активных заказов.")
+        return
+        
+    text = "📋 <b>Список активных заказов:</b>\n\n"
+    for uid, name, username, status, price in orders:
+        text += f"👤 <b>{name}</b> (@{username}) | ID: <code>{uid}</code>\n"
+        text += f"📌 Статус: <b>{status}</b>\n"
+        if status == "Готов, ожидает оплаты":
+            text += f"💰 Сумма: <b>{price} руб.</b>\n"
+        text += "\n"
+        
+        # Создаем кнопки для каждого заказа
+        if status == "Ожидает предоплаты":
+            kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"✅ Подтвердить предоплату ({name})", callback_data=f"admin_confirm_prepay_{uid}")]])
+        elif status == "В работе":
+            kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"📦 Заказ готов ({name})", callback_data=f"admin_order_ready_{uid}")]])
+        elif status == "Готов, ожидает оплаты":
+            kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"✅ Подтвердить оплату ({name})", callback_data=f"admin_confirm_full_{uid}")]])
+        else:
+            kb = None
+            
+        await message.answer(text, reply_markup=kb, parse_mode="HTML")
+        text = "" # Очищаем текст для следующего сообщения
+
 # --- ВАЖНАЯ ИНФОРМАЦИЯ ---
 @dp.callback_query(F.data == "important_info")
 async def show_important_info(call: CallbackQuery):
@@ -258,13 +293,13 @@ async def show_important_info(call: CallbackQuery):
         "❗ <b>Важная информация перед заказом</b>\n\n"
         
         "💸 <b>По поводу цены:</b>\n"
-        "Итоговая стоимость зависит от количества слайдов, сложности дизайна и сроков. Чем больше слайдов и чем быстрее нужно — тем выше цена. Я всегда говорю финальную сумму до начала работы.\n\n"
+        "Итоговая стоимость зависит от количества слайдов, сложности дизайна и сроков. Чем больше слайдов и чем быстрее нужно — тем выше цена. Мы всегда говорим финальную сумму до начала работы.\n\n"
         
         "✏️ <b>Насчет правок:</b>\n"
         "Мы вносим правки абсолютно <b>бесплатно</b>, пока вы не скажете, что результат вас полностью устраивает.\n\n"
         
         "📁 <b>Про исходники:</b>\n"
-        "По умолчанию отдаю готовую презентацию в PDF. Если нужен файл PowerPoint (.pptx) для редактирования — напишите об этом в ТЗ при заказе.\n\n"
+        "По умолчанию отдаем готовую презентацию в PDF. Если нужен файл PowerPoint (.pptx) для редактирования — напишите об этом в ТЗ при заказе.\n\n"
         
         "🎁 <b>Насчет пакетов презентаций:</b>\n"
         "Вся наша команда (нас двое) работает над вашим заказом. Пакет у нас работает по системе: вы покупаете основную презентацию, и <b>следующие 5 слайдов к ней идут абсолютно бесплатно!</b> Это отличный способ сделать объемную работу выгоднее.\n\n"
@@ -280,7 +315,7 @@ async def show_important_info(call: CallbackQuery):
     await call.message.answer(text, parse_mode="HTML")
     await call.answer()
 
-# --- АДМИН КОМАНДЫ ---
+# --- АДМИН КОМАНДЫ: СКИДКИ И БАНЫ ---
 @dp.message(Command("discounts"))
 async def show_discounts(message: Message):
     if message.from_user.id != ADMIN_ID: return
