@@ -103,16 +103,31 @@ def get_all_active_orders():
     cur = db.execute("SELECT o.user_id, u.name, u.username, o.status, o.price FROM orders o JOIN users u ON o.user_id = u.user_id WHERE o.status != 'Завершен'")
     return cur.fetchall()
 
+# --- ОБНОВЛЕННАЯ ФУНКЦИЯ РЕФЕРАЛОВ (С ЗАЩИТОЙ ОТ АБУЗА) ---
 def register_referral(new_uid, ref_uid):
-    if new_uid == ref_uid: return None
+    # 1. Защита: нельзя пригласить самого себя
+    if new_uid == ref_uid: 
+        return None
+    
+    # 2. Защита: проверяем, есть ли уже этот пользователь в базе (заходил ли он раньше)
     cur = db.execute("SELECT referrer_id FROM users WHERE user_id=?", (new_uid,))
     row = cur.fetchone()
-    if row and row[0] != 0: return None 
+    
+    # Если пользователь уже есть в базе и у него уже есть реферер — не засчитываем
+    if row and row[0] != 0: 
+        return None 
+    
+    # Если пользователь уже есть в базе, но без реферера (заходил сам по себе) — 
+    # мы НЕ засчитываем его как реферала, чтобы не было накрутки
+    if row: 
+        return None
 
+    # 3. Если пользователь новый — записываем реферера
     db.execute("UPDATE users SET referrer_id=? WHERE user_id=?", (ref_uid, new_uid))
     db.execute("UPDATE users SET invited_count = invited_count + 1 WHERE user_id=?", (ref_uid,))
     db.commit()
 
+    # 4. Проверяем, набрал ли он 5 человек для скидки 20%
     cur = db.execute("SELECT invited_count, discount FROM users WHERE user_id=?", (ref_uid,))
     invited_count, discount = cur.fetchone()
     
@@ -154,7 +169,6 @@ main_kb = ReplyKeyboardMarkup(
     resize_keyboard=True
 )
 
-# Новая клавиатура для возврата в меню
 def back_keyboard():
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="⬅️ Назад в меню", callback_data="back_to_menu")]
@@ -217,11 +231,12 @@ async def reminder_task():
 
 # --- СТАРТ ---
 @dp.message(CommandStart(deep_link=True))
-async def start_ref(message: Message, state: FSMContext):
+async def start_ref(message: Message, command: CommandObject, state: FSMContext):
     await state.clear()
     uid = message.from_user.id
     update_user_info(uid, message.from_user.full_name, message.from_user.username)
-    ref_arg = message.text.split()[1] if len(message.text.split()) > 1 else ""
+    
+    ref_arg = command.args 
     is_self_referral = False
     
     if ref_arg and ref_arg.startswith("ref_"):
@@ -235,7 +250,8 @@ async def start_ref(message: Message, state: FSMContext):
                     try:
                         await bot.send_message(ref_uid, "🎉 <b>Поздравляем!</b>\n\nВы пригласили 5 друзей и получаете <b>скидку 20%</b> на следующую презентацию!", parse_mode="HTML")
                     except: pass
-        except: pass
+        except Exception as e:
+            print(f"Ошибка при обработке реферала: {e}")
 
     _, banned, _, _, _, _, _ = get_user(uid)
     if banned: return
@@ -470,7 +486,6 @@ async def feedback_start(call: CallbackQuery, state: FSMContext):
     await call.message.answer("✍️ <b>Напишите Ваш отзыв</b>", parse_mode="HTML", reply_markup=back_keyboard())
     await call.answer()
 
-# Защита от ввода кнопок в состояниях
 @dp.message(F.text == "📝 Оформить заказ", SupportForm.waiting_support)
 async def support_cancel_order(message: Message, state: FSMContext):
     await state.clear()
