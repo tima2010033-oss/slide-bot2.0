@@ -154,6 +154,12 @@ main_kb = ReplyKeyboardMarkup(
     resize_keyboard=True
 )
 
+# Новая клавиатура для возврата в меню
+def back_keyboard():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="⬅️ Назад в меню", callback_data="back_to_menu")]
+    ])
+
 def get_start_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
         [
@@ -215,7 +221,7 @@ async def start_ref(message: Message, state: FSMContext):
     await state.clear()
     uid = message.from_user.id
     update_user_info(uid, message.from_user.full_name, message.from_user.username)
-    ref_arg = command = message.text.split()[1] if len(message.text.split()) > 1 else ""
+    ref_arg = message.text.split()[1] if len(message.text.split()) > 1 else ""
     is_self_referral = False
     
     if ref_arg and ref_arg.startswith("ref_"):
@@ -259,6 +265,14 @@ async def start(message: Message, state: FSMContext):
         await message.answer("Пожалуйста, выберите нужное действие в меню ниже:", reply_markup=get_start_menu())
     except FileNotFoundError:
         await message.answer(welcome_text, reply_markup=get_start_menu(), parse_mode="HTML")
+
+# --- ВОЗВРАТ В МЕНЮ ---
+@dp.callback_query(F.data == "back_to_menu")
+async def back_to_main_menu(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await call.message.delete()
+    await call.message.answer("Главное меню:", reply_markup=get_start_menu())
+    await call.answer()
 
 # --- АДМИН КОМАНДЫ ---
 @dp.message(Command("orders"))
@@ -405,7 +419,7 @@ async def show_help(message: Message):
     )
     await message.answer(text, parse_mode="HTML")
 
-# --- ИСПРАВЛЕНИЕ: Удаление старых сообщений при клике ---
+# --- ВАЖНАЯ ИНФОРМАЦИЯ ---
 @dp.callback_query(F.data == "important_info")
 async def show_important_info(call: CallbackQuery, state: FSMContext):
     await state.clear()
@@ -425,22 +439,11 @@ async def show_important_info(call: CallbackQuery, state: FSMContext):
         "Иногда мы можем отвечать не мгновенно (ночью или когда рисуем слайды). Все вопросы решаем в чате, либо через тех. поддержку.\n\n"
         "Надеемся на понимание! ✊"
     )
-    # Удаляем старое сообщение с кнопками и отправляем новое
     await call.message.delete()
-    await call.message.answer(text, parse_mode="HTML", reply_markup=get_start_menu())
+    await call.message.answer(text, parse_mode="HTML", reply_markup=back_keyboard())
     await call.answer()
 
-# --- ИСПРАВЛЕНИЕ: Перехват кнопки Меню в состоянии поддержки ---
-@dp.message(F.text == "📝 Оформить заказ", SupportForm.waiting_support)
-async def support_cancel_order(message: Message, state: FSMContext):
-    await state.clear()
-    await order_start(message, state)
-
-@dp.message(F.text == "📝 Оформить заказ", FeedbackForm.waiting_feedback)
-async def feedback_cancel_order(message: Message, state: FSMContext):
-    await state.clear()
-    await order_start(message, state)
-
+# --- ПОДДЕРЖКА И ОТЗЫВЫ ---
 @dp.callback_query(F.data == "support_start")
 async def support_start(call: CallbackQuery, state: FSMContext):
     await state.clear()
@@ -451,7 +454,7 @@ async def support_start(call: CallbackQuery, state: FSMContext):
         await call.answer("Подождите немного перед новым обращением.", show_alert=True); return
     await state.set_state(SupportForm.waiting_support)
     await call.message.delete()
-    await call.message.answer("🆘 <b>Тех. поддержка</b>\n\nОпишите проблему.", parse_mode="HTML")
+    await call.message.answer("🆘 <b>Тех. поддержка</b>\n\nОпишите проблему.", parse_mode="HTML", reply_markup=back_keyboard())
     await call.answer()
 
 @dp.callback_query(F.data == "leave_feedback")
@@ -464,10 +467,21 @@ async def feedback_start(call: CallbackQuery, state: FSMContext):
         await call.answer("Подождите немного перед новым отзывом.", show_alert=True); return
     await state.set_state(FeedbackForm.waiting_feedback)
     await call.message.delete()
-    await call.message.answer("✍️ <b>Напишите Ваш отзыв</b>", parse_mode="HTML")
+    await call.message.answer("✍️ <b>Напишите Ваш отзыв</b>", parse_mode="HTML", reply_markup=back_keyboard())
     await call.answer()
 
-# --- РЕФЕРАЛЬНОЕ МЕНЮ (Тоже чистим старые) ---
+# Защита от ввода кнопок в состояниях
+@dp.message(F.text == "📝 Оформить заказ", SupportForm.waiting_support)
+async def support_cancel_order(message: Message, state: FSMContext):
+    await state.clear()
+    await order_start(message, state)
+
+@dp.message(F.text == "📝 Оформить заказ", FeedbackForm.waiting_feedback)
+async def feedback_cancel_order(message: Message, state: FSMContext):
+    await state.clear()
+    await order_start(message, state)
+
+# --- РЕФЕРАЛЬНОЕ МЕНЮ ---
 @dp.callback_query(F.data == "referral_menu")
 async def referral_menu(call: CallbackQuery, state: FSMContext):
     await state.clear()
@@ -491,9 +505,10 @@ async def referral_menu(call: CallbackQuery, state: FSMContext):
         f"🔗 <b>Ваша ссылка:</b>\n<code>{ref_link}</code>"
     )
     await call.message.delete()
-    await call.message.answer(text, parse_mode="HTML", reply_markup=get_start_menu())
+    await call.message.answer(text, parse_mode="HTML", reply_markup=back_keyboard())
     await call.answer()
 
+# --- МОЙ ЗАКАЗ ---
 @dp.callback_query(F.data == "my_order")
 async def my_order_status(call: CallbackQuery, state: FSMContext):
     await state.clear()
@@ -514,9 +529,10 @@ async def my_order_status(call: CallbackQuery, state: FSMContext):
     elif status == "Завершен":
         text += "✅ <b>Завершен.</b>"
     await call.message.delete()
-    await call.message.answer(text, parse_mode="HTML", reply_markup=get_start_menu())
+    await call.message.answer(text, parse_mode="HTML", reply_markup=back_keyboard())
     await call.answer()
 
+# --- СРОКИ ---
 @dp.callback_query(F.data == "menu_deadlines")
 async def show_deadlines(call: CallbackQuery, state: FSMContext):
     await state.clear()
@@ -525,13 +541,13 @@ async def show_deadlines(call: CallbackQuery, state: FSMContext):
         with open("deadlines.jpg", "rb") as f:
             photo_file = BufferedInputFile(f.read(), filename="deadlines.jpg")
         await call.message.delete()
-        await call.message.answer_photo(photo=photo_file, caption=text, parse_mode="HTML")
+        await call.message.answer_photo(photo=photo_file, caption=text, parse_mode="HTML", reply_markup=back_keyboard())
     except FileNotFoundError:
         await call.message.delete()
-        await call.message.answer(text, parse_mode="HTML")
+        await call.message.answer(text, parse_mode="HTML", reply_markup=back_keyboard())
     await call.answer()
 
-# --- ОСТАЛЬНЫЕ ОБРАБОТЧИКИ ---
+# --- ДИСКОНТЫ И БАНЫ ---
 @dp.message(Command("discounts"))
 async def show_discounts(message: Message):
     if message.from_user.id != ADMIN_ID: return
@@ -568,6 +584,7 @@ async def unban_user(call: CallbackQuery):
     await call.message.edit_text(f"✅ Пользователь {target} разбанен.")
     await call.answer("Готово")
 
+# --- ПРИЕМ ТЕКСТА ---
 @dp.message(SupportForm.waiting_support)
 async def support_receive(message: Message, state: FSMContext):
     await state.clear()
