@@ -42,8 +42,16 @@ try:
         referrer_id INTEGER DEFAULT 0,
         invited_count INTEGER DEFAULT 0,
         discount INTEGER DEFAULT 0,
-        invited_by_order INTEGER DEFAULT 0
+        invited_by_order INTEGER DEFAULT 0,
+        created_at INTEGER DEFAULT 0
     )""")
+    db.commit()
+except sqlite3.OperationalError:
+    pass
+
+# Добавляем колонку created_at, если её нет (для старых баз)
+try:
+    db.execute("ALTER TABLE users ADD COLUMN created_at INTEGER DEFAULT 0")
     db.commit()
 except sqlite3.OperationalError:
     pass
@@ -58,12 +66,13 @@ try:
 except: pass
 
 def get_user(uid):
-    cur = db.execute("SELECT last_order, banned, last_feedback, last_support, referrer_id, invited_count, discount FROM users WHERE user_id=?", (uid,))
+    cur = db.execute("SELECT last_order, banned, last_feedback, last_support, referrer_id, invited_count, discount, created_at FROM users WHERE user_id=?", (uid,))
     row = cur.fetchone()
     if not row:
-        db.execute("INSERT INTO users (user_id) VALUES (?)", (uid,))
+        now = int(time.time())
+        db.execute("INSERT INTO users (user_id, created_at) VALUES (?, ?)", (uid, now))
         db.commit()
-        return (0, 0, 0, 0, 0, 0, 0)
+        return (0, 0, 0, 0, 0, 0, 0, now)
     return row
 
 def update_user_info(uid, name, username):
@@ -103,19 +112,32 @@ def get_all_active_orders():
     cur = db.execute("SELECT o.user_id, u.name, u.username, o.status, o.price FROM orders o JOIN users u ON o.user_id = u.user_id WHERE o.status != 'Завершен'")
     return cur.fetchall()
 
-# --- ОКОНЧАТЕЛЬНАЯ ЗАЩИТА ОТ НАКРУТКИ РЕФЕРАЛОВ ---
+# --- ЖЕСТКАЯ ЗАЩИТА ПО ВРЕМЕНИ ---
 def register_referral(new_uid, ref_uid):
     if new_uid == ref_uid: 
         return None
     
-    # Проверяем, есть ли уже этот пользователь в базе
-    cur = db.execute("SELECT user_id FROM users WHERE user_id=?", (new_uid,))
-    if cur.fetchone(): 
-        # Если он уже есть в базе — значит уже заходил. Рефералом быть не может.
+    cur = db.execute("SELECT referrer_id, created_at FROM users WHERE user_id=?", (new_uid,))
+    row = cur.fetchone()
+    
+    if row:
+        referrer_id, created_at = row
+        now = int(time.time())
+        
+        # Если он уже в базе и с момента регистрации прошло больше 1 часа (3600 сек) — не засчитываем
+        if now - created_at > 3600:
+            return None
+            
+        # Если у него уже есть реферер — не засчитываем
+        if referrer_id != 0:
+            return None
+            
+        # Если он есть в базе, создан только что, но без реферера — не засчитываем
         return None
 
-    # Если его нет в базе — создаем запись СРАЗУ с реферером и счетчиком
-    db.execute("INSERT INTO users (user_id, referrer_id, invited_count) VALUES (?, ?, 1)", (new_uid, ref_uid))
+    # Если его нет в базе — создаем сразу с реферером
+    now = int(time.time())
+    db.execute("INSERT INTO users (user_id, referrer_id, invited_count, created_at) VALUES (?, ?, 1, ?)", (new_uid, ref_uid, now))
     db.execute("UPDATE users SET invited_count = invited_count + 1 WHERE user_id=?", (ref_uid,))
     db.commit()
 
@@ -220,7 +242,7 @@ async def reminder_task():
                     set_last_order(uid, 0)
                 except: pass
 
-# --- СТАРТ (С ПРАВИЛЬНОЙ ОЧЕРЕДЬЮ) ---
+# --- СТАРТ ---
 @dp.message(CommandStart(deep_link=True))
 async def start_ref(message: Message, command: CommandObject, state: FSMContext):
     await state.clear()
@@ -245,7 +267,7 @@ async def start_ref(message: Message, command: CommandObject, state: FSMContext)
 
     update_user_info(uid, message.from_user.full_name, message.from_user.username)
     
-    _, banned, _, _, _, _, _ = get_user(uid)
+    _, banned, _, _, _, _, _, _ = get_user(uid)
     if banned: return
     
     if is_self_referral:
@@ -259,7 +281,7 @@ async def start(message: Message, state: FSMContext):
     await state.clear()
     uid = message.from_user.id
     update_user_info(uid, message.from_user.full_name, message.from_user.username)
-    _, banned, _, _, _, _, _ = get_user(uid)
+    _, banned, _, _, _, _, _, _ = get_user(uid)
     if banned: return
     welcome_text = (
         "👋 <b>Здравствуйте! Рад(а) приветствовать Вас в моем боте.</b>\n\n"
@@ -456,7 +478,7 @@ async def show_important_info(call: CallbackQuery, state: FSMContext):
 async def support_start(call: CallbackQuery, state: FSMContext):
     await state.clear()
     uid = call.from_user.id
-    _, banned, _, last_support, _, _, _ = get_user(uid)
+    _, banned, _, last_support, _, _, _, _ = get_user(uid)
     if banned: return
     if int(time.time()) - last_support < COOLDOWN:
         await call.answer("Подождите немного перед новым обращением.", show_alert=True); return
@@ -469,7 +491,7 @@ async def support_start(call: CallbackQuery, state: FSMContext):
 async def feedback_start(call: CallbackQuery, state: FSMContext):
     await state.clear()
     uid = call.from_user.id
-    _, banned, last_feedback, _, _, _, _ = get_user(uid)
+    _, banned, last_feedback, _, _, _, _, _ = get_user(uid)
     if banned: return
     if int(time.time()) - last_feedback < COOLDOWN:
         await call.answer("Подождите немного перед новым отзывом.", show_alert=True); return
@@ -495,7 +517,7 @@ async def referral_menu(call: CallbackQuery, state: FSMContext):
     uid = call.from_user.id
     bot_info = await bot.get_me()
     ref_link = f"https://t.me/{bot_info.username}?start=ref_{uid}"
-    _, _, _, _, _, invited_count, discount = get_user(uid)
+    _, _, _, _, _, invited_count, discount, _ = get_user(uid)
     text = (
         "🎁 <b>Партнерская программа</b>\n\n"
         "Приглашайте друзей и получайте скидки!\n\n"
@@ -618,7 +640,7 @@ async def feedback_receive(message: Message, state: FSMContext):
 async def order_start(message: Message, state: FSMContext):
     await state.clear()
     uid = message.from_user.id
-    last_order, banned, _, _, _, _, _ = get_user(uid)
+    last_order, banned, _, _, _, _, _, _ = get_user(uid)
     if banned: return
     if int(time.time()) - last_order < COOLDOWN:
         await message.answer("Вы уже оставляли заявку недавно."); return
@@ -676,7 +698,7 @@ async def get_description(message: Message, state: FSMContext):
     await state.clear()
 
     user = message.from_user
-    _, _, _, _, _, _, discount = get_user(uid)
+    _, _, _, _, _, _, discount, _ = get_user(uid)
     discount_tag = f"\n\n🎁 <b>У КЛИЕНТА СКИДКА {discount}%</b> 🎁" if discount > 0 else ""
     
     package_info = f"\n🎁 <b>Пакет:</b> {data['package']}" if 'package' in data else ""
@@ -715,7 +737,7 @@ async def prepay_done(call: CallbackQuery, state: FSMContext):
             await bot.send_message(ref_uid, "🔥 <b>Отличные новости!</b>\n\nОдин из ваших приглашенных друзей оформил заказ! Ваша скидка увеличена до <b>50%</b>!", parse_mode="HTML")
         except: pass
 
-    _, _, _, _, _, _, discount = get_user(user.id)
+    _, _, _, _, _, _, discount, _ = get_user(user.id)
     discount_tag = f"\n\n🎁 <b>У КЛИЕНТА СКИДКА {discount}%</b> 🎁" if discount > 0 else ""
 
     admin_text = f"💰 <b>ВНЕСЕНА ПРЕДОПЛАТА 100 руб.</b>{discount_tag}\n\n👤 {user.full_name} (@{user.username})\n🆔 <code>{user.id}</code>\n\n📦 <b>ТЗ:</b>\n{data['description']}"
@@ -757,7 +779,7 @@ async def admin_input_price(message: Message, state: FSMContext):
     await state.clear()
     update_order_status(target_uid, "Готов, ожидает оплаты", price)
     
-    _, _, _, _, _, _, discount = get_user(target_uid)
+    _, _, _, _, _, _, discount, _ = get_user(target_uid)
     discount_text = f"\n🎁 У вас есть скидка <b>{discount}%</b>!" if discount > 0 else ""
     
     client_text = f"📦 <b>Ваш заказ готов!</b>\n\nСумма к оплате остатка: <b>{price} руб.</b>{discount_text}\n\n💳 <b>СберБанк:</b> <code>{SBER_PHONE}</code>\n\nПосле перевода нажмите кнопку:"
