@@ -211,10 +211,11 @@ async def reminder_task():
 
 # --- СТАРТ ---
 @dp.message(CommandStart(deep_link=True))
-async def start_ref(message: Message, command: CommandObject):
+async def start_ref(message: Message, state: FSMContext):
+    await state.clear()
     uid = message.from_user.id
     update_user_info(uid, message.from_user.full_name, message.from_user.username)
-    ref_arg = command.args
+    ref_arg = command = message.text.split()[1] if len(message.text.split()) > 1 else ""
     is_self_referral = False
     
     if ref_arg and ref_arg.startswith("ref_"):
@@ -240,7 +241,8 @@ async def start_ref(message: Message, command: CommandObject):
     await message.answer("Выберите действие:", reply_markup=get_start_menu())
 
 @dp.message(CommandStart())
-async def start(message: Message):
+async def start(message: Message, state: FSMContext):
+    await state.clear()
     uid = message.from_user.id
     update_user_info(uid, message.from_user.full_name, message.from_user.username)
     _, banned, _, _, _, _, _ = get_user(uid)
@@ -258,7 +260,7 @@ async def start(message: Message):
     except FileNotFoundError:
         await message.answer(welcome_text, reply_markup=get_start_menu(), parse_mode="HTML")
 
-# --- НОВЫЕ АДМИН-КОМАНДЫ ---
+# --- АДМИН КОМАНДЫ ---
 @dp.message(Command("orders"))
 async def show_orders(message: Message):
     if message.from_user.id != ADMIN_ID: return
@@ -266,28 +268,27 @@ async def show_orders(message: Message):
     if not orders:
         await message.answer("Сейчас нет активных заказов.")
         return
-    text = "📋 <b>Список активных заказов:</b>\n\n"
     for uid, name, username, status, price in orders:
-        text += f"👤 <b>{name}</b> (@{username}) | ID: <code>{uid}</code>\n"
-        text += f"📌 Статус: <b>{status}</b>\n"
+        text = (
+            f"👤 <b>{name}</b> (@{username}) | ID: <code>{uid}</code>\n"
+            f"📌 Статус: <b>{status}</b>\n"
+        )
         if status == "Готов, ожидает оплаты":
             text += f"💰 Сумма: <b>{price} руб.</b>\n"
-        text += "\n"
+        
         if status == "Ожидает предоплаты":
-            kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"✅ Подтвердить предоплату ({name})", callback_data=f"admin_confirm_prepay_{uid}")]])
+            kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"✅ Подтвердить предоплату", callback_data=f"admin_confirm_prepay_{uid}")]])
         elif status == "В работе":
-            kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"📦 Заказ готов ({name})", callback_data=f"admin_order_ready_{uid}")]])
+            kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"📦 Заказ готов", callback_data=f"admin_order_ready_{uid}")]])
         elif status == "Готов, ожидает оплаты":
-            kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"✅ Подтвердить оплату ({name})", callback_data=f"admin_confirm_full_{uid}")]])
+            kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=f"✅ Подтвердить оплату", callback_data=f"admin_confirm_full_{uid}")]])
         else:
             kb = None
         await message.answer(text, reply_markup=kb, parse_mode="HTML")
-        text = ""
 
 @dp.message(Command("stats"))
 async def show_stats(message: Message):
     if message.from_user.id != ADMIN_ID: return
-    
     total_users = db.execute("SELECT COUNT(*) FROM users").fetchone()[0]
     active_orders = db.execute("SELECT COUNT(*) FROM orders WHERE status != 'Завершен'").fetchone()[0]
     completed_orders = db.execute("SELECT COUNT(*) FROM orders WHERE status = 'Завершен'").fetchone()[0]
@@ -311,19 +312,15 @@ async def find_user(message: Message):
     if len(args) < 2:
         await message.answer("Использование: <code>/find ID</code> или <code>/find @username</code>", parse_mode="HTML")
         return
-        
     query = args[1].replace("@", "")
-    
     if query.isdigit():
         cur = db.execute("SELECT user_id, name, username, discount, banned, referrer_id FROM users WHERE user_id=?", (int(query),))
     else:
         cur = db.execute("SELECT user_id, name, username, discount, banned, referrer_id FROM users WHERE username=?", (query,))
-        
     user = cur.fetchone()
     if not user:
         await message.answer("Пользователь не найден.")
         return
-        
     uid, name, username, discount, banned, referrer_id = user
     order = get_order_status(uid)
     
@@ -340,7 +337,6 @@ async def find_user(message: Message):
         text += f"📦 Заказ: <b>{order[0]}</b> (Сумма: {order[1]} руб.)\n"
     else:
         text += "📦 Активных заказов нет.\n"
-        
     await message.answer(text, parse_mode="HTML")
 
 @dp.message(Command("reset"))
@@ -367,21 +363,17 @@ async def broadcast_send(message: Message, state: FSMContext):
     if message.from_user.id != ADMIN_ID: return
     text = message.text
     await state.clear()
-    
     users = db.execute("SELECT user_id FROM users WHERE banned = 0").fetchall()
     success = 0
     fail = 0
-    
     await message.answer(f"Начинаю рассылку для {len(users)} пользователей...")
-    
     for (uid,) in users:
         try:
             await bot.send_message(uid, text)
             success += 1
-            await asyncio.sleep(0.05) # Защита от блокировки Telegram
+            await asyncio.sleep(0.05)
         except:
             fail += 1
-            
     await message.answer(f"✅ Рассылка завершена!\nУспешно: {success}\nОшибок: {fail}")
 
 @dp.message(Command("work"))
@@ -389,11 +381,9 @@ async def show_work(message: Message):
     if message.from_user.id != ADMIN_ID: return
     cur = db.execute("SELECT o.user_id, u.name, u.username FROM orders o JOIN users u ON o.user_id = u.user_id WHERE o.status = 'В работе'")
     work_orders = cur.fetchall()
-    
     if not work_orders:
         await message.answer("Нет заказов в работе.")
         return
-        
     text = "⚙️ <b>Заказы в работе:</b>\n\n"
     for uid, name, username in work_orders:
         text += f"👤 {name} (@{username}) | <code>{uid}</code>\n"
@@ -415,35 +405,133 @@ async def show_help(message: Message):
     )
     await message.answer(text, parse_mode="HTML")
 
-# --- ОСТАЛЬНЫЕ ОБРАБОТЧИКИ (ВАЖНАЯ ИНФО, СКИДКИ, БАНЫ, ПОДДЕРЖКА) ---
+# --- ИСПРАВЛЕНИЕ: Удаление старых сообщений при клике ---
 @dp.callback_query(F.data == "important_info")
-async def show_important_info(call: CallbackQuery):
+async def show_important_info(call: CallbackQuery, state: FSMContext):
+    await state.clear()
     text = (
         "❗ <b>Важная информация перед заказом</b>\n\n"
-        
         "💸 <b>По поводу цены:</b>\n"
         "Итоговая стоимость зависит от количества слайдов, сложности дизайна и сроков. Чем больше слайдов и чем быстрее нужно — тем выше цена. Мы всегда говорим финальную сумму до начала работы.\n\n"
-        
         "✏️ <b>Насчет правок:</b>\n"
         "Мы вносим правки абсолютно <b>бесплатно</b>, пока вы не скажете, что результат вас полностью устраивает.\n\n"
-        
         "📁 <b>Про исходники:</b>\n"
         "По умолчанию отдаем готовую презентацию в PDF. Если нужен файл PowerPoint (.pptx) для редактирования — напишите об этом в ТЗ при заказе.\n\n"
-        
         "🎁 <b>Насчет пакетов презентаций:</b>\n"
         "Вся наша команда (нас двое) работает над вашим заказом. Пакет у нас работает по системе: вы покупаете основную презентацию, и <b>следующие 5 слайдов к ней идут абсолютно бесплатно!</b> Это отличный способ сделать объемную работу выгоднее.\n\n"
-        
         "🤝 <b>Насчет предоплаты и отмены:</b>\n"
         "Предоплата (100 руб.) — это резерв времени. Если вы передумали уже ПОСЛЕ того, как мы сделали презентацию — предоплата не возвращается. Это честно: мы потратили свое время и силы на ваш заказ.\n\n"
-        
         "💬 <b>Связь:</b>\n"
         "Иногда мы можем отвечать не мгновенно (ночью или когда рисуем слайды). Все вопросы решаем в чате, либо через тех. поддержку.\n\n"
-        
         "Надеемся на понимание! ✊"
     )
-    await call.message.answer(text, parse_mode="HTML")
+    # Удаляем старое сообщение с кнопками и отправляем новое
+    await call.message.delete()
+    await call.message.answer(text, parse_mode="HTML", reply_markup=get_start_menu())
     await call.answer()
 
+# --- ИСПРАВЛЕНИЕ: Перехват кнопки Меню в состоянии поддержки ---
+@dp.message(F.text == "📝 Оформить заказ", SupportForm.waiting_support)
+async def support_cancel_order(message: Message, state: FSMContext):
+    await state.clear()
+    await order_start(message, state)
+
+@dp.message(F.text == "📝 Оформить заказ", FeedbackForm.waiting_feedback)
+async def feedback_cancel_order(message: Message, state: FSMContext):
+    await state.clear()
+    await order_start(message, state)
+
+@dp.callback_query(F.data == "support_start")
+async def support_start(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    uid = call.from_user.id
+    _, banned, _, last_support, _, _, _ = get_user(uid)
+    if banned: return
+    if int(time.time()) - last_support < COOLDOWN:
+        await call.answer("Подождите немного перед новым обращением.", show_alert=True); return
+    await state.set_state(SupportForm.waiting_support)
+    await call.message.delete()
+    await call.message.answer("🆘 <b>Тех. поддержка</b>\n\nОпишите проблему.", parse_mode="HTML")
+    await call.answer()
+
+@dp.callback_query(F.data == "leave_feedback")
+async def feedback_start(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    uid = call.from_user.id
+    _, banned, last_feedback, _, _, _, _ = get_user(uid)
+    if banned: return
+    if int(time.time()) - last_feedback < COOLDOWN:
+        await call.answer("Подождите немного перед новым отзывом.", show_alert=True); return
+    await state.set_state(FeedbackForm.waiting_feedback)
+    await call.message.delete()
+    await call.message.answer("✍️ <b>Напишите Ваш отзыв</b>", parse_mode="HTML")
+    await call.answer()
+
+# --- РЕФЕРАЛЬНОЕ МЕНЮ (Тоже чистим старые) ---
+@dp.callback_query(F.data == "referral_menu")
+async def referral_menu(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    uid = call.from_user.id
+    bot_info = await bot.get_me()
+    ref_link = f"https://t.me/{bot_info.username}?start=ref_{uid}"
+    _, _, _, _, _, invited_count, discount = get_user(uid)
+    text = (
+        "🎁 <b>Партнерская программа</b>\n\n"
+        "Приглашайте друзей и получайте скидки!\n\n"
+        f"👥 Вы пригласили: <b>{invited_count} чел.</b>\n"
+    )
+    if discount > 0:
+        text += f"🎉 Ваша текущая скидка: <b>{discount}%</b>\n\n"
+    else:
+        text += "\n"
+    text += (
+        "📌 <b>Как это работает:</b>\n"
+        "1. Пригласите 5 друзей по вашей ссылке -> получите скидку 20%.\n"
+        "2. Если кто-то из них закажет презентацию -> ваша скидка вырастет до 50%!\n\n"
+        f"🔗 <b>Ваша ссылка:</b>\n<code>{ref_link}</code>"
+    )
+    await call.message.delete()
+    await call.message.answer(text, parse_mode="HTML", reply_markup=get_start_menu())
+    await call.answer()
+
+@dp.callback_query(F.data == "my_order")
+async def my_order_status(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    uid = call.from_user.id
+    order = get_order_status(uid)
+    if not order:
+        await call.message.answer("У Вас пока нет активных заказов.")
+        await call.answer()
+        return
+    status, price = order
+    text = f"📊 <b>Статус Вашего заказа:</b>\n\n"
+    if status == "Ожидает предоплаты":
+        text += "🕒 <b>Ожидает предоплаты.</b>"
+    elif status == "В работе":
+        text += "⚙️ <b>В работе.</b>"
+    elif status == "Готов, ожидает оплаты":
+        text += f"📦 <b>Готов, ожидает оплаты.</b> Сумма: <b>{price} руб.</b>"
+    elif status == "Завершен":
+        text += "✅ <b>Завершен.</b>"
+    await call.message.delete()
+    await call.message.answer(text, parse_mode="HTML", reply_markup=get_start_menu())
+    await call.answer()
+
+@dp.callback_query(F.data == "menu_deadlines")
+async def show_deadlines(call: CallbackQuery, state: FSMContext):
+    await state.clear()
+    text = "<b>⏱ Сроки выполнения</b>\n\nТекстовые документы: <b>до 1,5 часов</b>.\nПрезентации: <b>до 2 часов</b>."
+    try:
+        with open("deadlines.jpg", "rb") as f:
+            photo_file = BufferedInputFile(f.read(), filename="deadlines.jpg")
+        await call.message.delete()
+        await call.message.answer_photo(photo=photo_file, caption=text, parse_mode="HTML")
+    except FileNotFoundError:
+        await call.message.delete()
+        await call.message.answer(text, parse_mode="HTML")
+    await call.answer()
+
+# --- ОСТАЛЬНЫЕ ОБРАБОТЧИКИ ---
 @dp.message(Command("discounts"))
 async def show_discounts(message: Message):
     if message.from_user.id != ADMIN_ID: return
@@ -480,98 +568,6 @@ async def unban_user(call: CallbackQuery):
     await call.message.edit_text(f"✅ Пользователь {target} разбанен.")
     await call.answer("Готово")
 
-# --- РЕФЕРАЛЬНОЕ МЕНЮ ---
-@dp.callback_query(F.data == "referral_menu")
-async def referral_menu(call: CallbackQuery):
-    uid = call.from_user.id
-    bot_info = await bot.get_me()
-    ref_link = f"https://t.me/{bot_info.username}?start=ref_{uid}"
-    _, _, _, _, _, invited_count, discount = get_user(uid)
-    
-    text = (
-        "🎁 <b>Партнерская программа</b>\n\n"
-        "Приглашайте друзей и получайте скидки!\n\n"
-        f"👥 Вы пригласили: <b>{invited_count} чел.</b>\n"
-    )
-    if discount > 0:
-        text += f"🎉 Ваша текущая скидка: <b>{discount}%</b>\n\n"
-    else:
-        text += "\n"
-        
-    text += (
-        "📌 <b>Как это работает:</b>\n"
-        "1. Пригласите 5 друзей по вашей ссылке -> получите скидку 20%.\n"
-        "2. Если кто-то из них закажет презентацию -> ваша скидка вырастет до 50%!\n\n"
-        f"🔗 <b>Ваша ссылка:</b>\n<code>{ref_link}</code>"
-    )
-    await call.message.answer(text, parse_mode="HTML")
-    await call.answer()
-
-# --- МОЙ ЗАКАЗ ---
-@dp.callback_query(F.data == "my_order")
-async def my_order_status(call: CallbackQuery):
-    uid = call.from_user.id
-    order = get_order_status(uid)
-    if not order:
-        await call.message.answer("У Вас пока нет активных заказов.")
-        await call.answer()
-        return
-    status, price = order
-    text = f"📊 <b>Статус Вашего заказа:</b>\n\n"
-    if status == "Ожидает предоплаты":
-        text += "🕒 <b>Ожидает предоплаты.</b>"
-    elif status == "В работе":
-        text += "⚙️ <b>В работе.</b>"
-    elif status == "Готов, ожидает оплаты":
-        text += f"📦 <b>Готов, ожидает оплаты.</b> Сумма: <b>{price} руб.</b>"
-    elif status == "Завершен":
-        text += "✅ <b>Завершен.</b>"
-    await call.message.answer(text, parse_mode="HTML")
-    await call.answer()
-
-# --- СРОКИ, ОТЗЫВЫ, ПОДДЕРЖКА ---
-@dp.callback_query(F.data == "menu_deadlines")
-async def show_deadlines(call: CallbackQuery):
-    text = "<b>⏱ Сроки выполнения</b>\n\nТекстовые документы: <b>до 1,5 часов</b>.\nПрезентации: <b>до 2 часов</b>."
-    try:
-        with open("deadlines.jpg", "rb") as f:
-            await call.message.answer_photo(photo=BufferedInputFile(f.read(), filename="deadlines.jpg"), caption=text, parse_mode="HTML")
-    except FileNotFoundError:
-        await call.message.answer(text, parse_mode="HTML")
-    await call.answer()
-
-@dp.callback_query(F.data == "leave_feedback")
-async def feedback_start(call: CallbackQuery, state: FSMContext):
-    uid = call.from_user.id
-    _, banned, last_feedback, _, _, _, _ = get_user(uid)
-    if banned: return
-    if int(time.time()) - last_feedback < COOLDOWN:
-        await call.answer("Подождите немного перед новым отзывом.", show_alert=True); return
-    await state.set_state(FeedbackForm.waiting_feedback)
-    await call.message.answer("✍️ <b>Напишите Ваш отзыв</b>", parse_mode="HTML")
-    await call.answer()
-
-@dp.message(FeedbackForm.waiting_feedback)
-async def feedback_receive(message: Message, state: FSMContext):
-    await state.clear()
-    if len(message.text) < 5:
-        await message.answer("Слишком коротко.", reply_markup=main_kb); return
-    set_last_feedback(message.from_user.id, int(time.time()))
-    admin_text = f"🌟 <b>Новый отзыв!</b>\n\n👤 {message.from_user.full_name}\n\n💬 {message.text}"
-    await bot.send_message(ADMIN_ID, admin_text, parse_mode="HTML")
-    await message.answer("Спасибо за отзыв! 🙏", reply_markup=main_kb)
-
-@dp.callback_query(F.data == "support_start")
-async def support_start(call: CallbackQuery, state: FSMContext):
-    uid = call.from_user.id
-    _, banned, _, last_support, _, _, _ = get_user(uid)
-    if banned: return
-    if int(time.time()) - last_support < COOLDOWN:
-        await call.answer("Подождите немного перед новым обращением.", show_alert=True); return
-    await state.set_state(SupportForm.waiting_support)
-    await call.message.answer("🆘 <b>Тех. поддержка</b>\n\nОпишите проблему.", parse_mode="HTML")
-    await call.answer()
-
 @dp.message(SupportForm.waiting_support)
 async def support_receive(message: Message, state: FSMContext):
     await state.clear()
@@ -583,9 +579,20 @@ async def support_receive(message: Message, state: FSMContext):
     await bot.send_message(ADMIN_ID, admin_text, reply_markup=ban_kb, parse_mode="HTML")
     await message.answer("✅ Обращение принято.", reply_markup=main_kb)
 
+@dp.message(FeedbackForm.waiting_feedback)
+async def feedback_receive(message: Message, state: FSMContext):
+    await state.clear()
+    if len(message.text) < 5:
+        await message.answer("Слишком коротко.", reply_markup=main_kb); return
+    set_last_feedback(message.from_user.id, int(time.time()))
+    admin_text = f"🌟 <b>Новый отзыв!</b>\n\n👤 {message.from_user.full_name}\n\n💬 {message.text}"
+    await bot.send_message(ADMIN_ID, admin_text, parse_mode="HTML")
+    await message.answer("Спасибо за отзыв! 🙏", reply_markup=main_kb)
+
 # --- ОФОРМЛЕНИЕ ЗАКАЗА ---
 @dp.message(F.text == "📝 Оформить заказ")
 async def order_start(message: Message, state: FSMContext):
+    await state.clear()
     uid = message.from_user.id
     last_order, banned, _, _, _, _, _ = get_user(uid)
     if banned: return
@@ -631,7 +638,6 @@ async def filter_fail(call: CallbackQuery, state: FSMContext):
     await state.clear()
     await call.message.edit_text("Понятно. Возвращайтесь!")
 
-# --- ПРИЕМ ТЕКСТА ИЛИ ФАЙЛОВ ---
 @dp.message(OrderForm.description)
 async def get_description(message: Message, state: FSMContext):
     uid = message.from_user.id
@@ -673,7 +679,6 @@ async def get_description(message: Message, state: FSMContext):
         reply_markup=prepay_keyboard(), parse_mode="HTML"
     )
 
-# --- ПРЕДОПЛАТА ---
 @dp.callback_query(OrderForm.waiting_prepayment, F.data == "prepay_done")
 async def prepay_done(call: CallbackQuery, state: FSMContext):
     data = await state.get_data()
@@ -758,7 +763,6 @@ async def admin_confirm_full(call: CallbackQuery):
     except: pass
     await call.answer()
 
-# --- БАН ---
 @dp.callback_query(F.data.startswith("ban_"))
 async def ban_user(call: CallbackQuery):
     if call.from_user.id != ADMIN_ID: return
@@ -768,7 +772,6 @@ async def ban_user(call: CallbackQuery):
     await call.message.answer(f"🚫 Пользователь {target} забанен.")
     await call.answer("Готово")
 
-# --- ЗАПУСК ---
 async def main():
     asyncio.create_task(reminder_task())
     await dp.start_polling(bot)
