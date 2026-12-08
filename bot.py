@@ -103,31 +103,22 @@ def get_all_active_orders():
     cur = db.execute("SELECT o.user_id, u.name, u.username, o.status, o.price FROM orders o JOIN users u ON o.user_id = u.user_id WHERE o.status != 'Завершен'")
     return cur.fetchall()
 
-# --- ОБНОВЛЕННАЯ ФУНКЦИЯ РЕФЕРАЛОВ (С ЗАЩИТОЙ ОТ АБУЗА) ---
+# --- ОКОНЧАТЕЛЬНАЯ ЗАЩИТА ОТ НАКРУТКИ РЕФЕРАЛОВ ---
 def register_referral(new_uid, ref_uid):
-    # 1. Защита: нельзя пригласить самого себя
     if new_uid == ref_uid: 
         return None
     
-    # 2. Защита: проверяем, есть ли уже этот пользователь в базе (заходил ли он раньше)
-    cur = db.execute("SELECT referrer_id FROM users WHERE user_id=?", (new_uid,))
-    row = cur.fetchone()
-    
-    # Если пользователь уже есть в базе и у него уже есть реферер — не засчитываем
-    if row and row[0] != 0: 
-        return None 
-    
-    # Если пользователь уже есть в базе, но без реферера (заходил сам по себе) — 
-    # мы НЕ засчитываем его как реферала, чтобы не было накрутки
-    if row: 
+    # Проверяем, есть ли уже этот пользователь в базе
+    cur = db.execute("SELECT user_id FROM users WHERE user_id=?", (new_uid,))
+    if cur.fetchone(): 
+        # Если он уже есть в базе — значит уже заходил. Рефералом быть не может.
         return None
 
-    # 3. Если пользователь новый — записываем реферера
-    db.execute("UPDATE users SET referrer_id=? WHERE user_id=?", (ref_uid, new_uid))
+    # Если его нет в базе — создаем запись СРАЗУ с реферером и счетчиком
+    db.execute("INSERT INTO users (user_id, referrer_id, invited_count) VALUES (?, ?, 1)", (new_uid, ref_uid))
     db.execute("UPDATE users SET invited_count = invited_count + 1 WHERE user_id=?", (ref_uid,))
     db.commit()
 
-    # 4. Проверяем, набрал ли он 5 человек для скидки 20%
     cur = db.execute("SELECT invited_count, discount FROM users WHERE user_id=?", (ref_uid,))
     invited_count, discount = cur.fetchone()
     
@@ -229,12 +220,11 @@ async def reminder_task():
                     set_last_order(uid, 0)
                 except: pass
 
-# --- СТАРТ ---
+# --- СТАРТ (С ПРАВИЛЬНОЙ ОЧЕРЕДЬЮ) ---
 @dp.message(CommandStart(deep_link=True))
 async def start_ref(message: Message, command: CommandObject, state: FSMContext):
     await state.clear()
     uid = message.from_user.id
-    update_user_info(uid, message.from_user.full_name, message.from_user.username)
     
     ref_arg = command.args 
     is_self_referral = False
@@ -253,6 +243,8 @@ async def start_ref(message: Message, command: CommandObject, state: FSMContext)
         except Exception as e:
             print(f"Ошибка при обработке реферала: {e}")
 
+    update_user_info(uid, message.from_user.full_name, message.from_user.username)
+    
     _, banned, _, _, _, _, _ = get_user(uid)
     if banned: return
     
