@@ -767,14 +767,18 @@ async def filter_fail(call: CallbackQuery, state: FSMContext):
     await state.clear()
     await call.message.edit_text("Понятно. Возвращайтесь!")
 
+# --- ВОТ ЗДЕСЬ ИСПРАВЛЕНИЕ С КАПШЕНОМ ---
 @dp.message(OrderForm.description)
 async def get_description(message: Message, state: FSMContext):
     uid = message.from_user.id
     data = await state.get_data()
     
-    if message.text and len(message.text) < 15:
+    # Проверяем текст или подпись к файлу
+    text_content = message.text or message.caption
+    
+    if text_content and len(text_content) < 15:
         await message.answer("Слишком коротко. Опишите заказ подробнее."); return
-    if not message.text and not message.photo and not message.document:
+    if not text_content and not message.photo and not message.document:
         await message.answer("Пожалуйста, напишите текст или прикрепите файл."); return
 
     set_last_order(uid, int(time.time()))
@@ -785,7 +789,11 @@ async def get_description(message: Message, state: FSMContext):
     discount_tag = f"\n\n🎁 <b>У КЛИЕНТА СКИДКА {discount}%</b> 🎁" if discount > 0 else ""
     
     package_info = f"\n🎁 <b>Пакет:</b> {data['package']}" if 'package' in data else ""
-    admin_text = f"📩 <b>Детали заказа</b>{discount_tag}\n\n👤 {user.full_name} (@{user.username})\n🆔 <code>{user.id}</code>{package_info}\n\n📦 <b>ТЗ:</b>\n{message.text or '[Файл без текста]'}"
+    
+    # Если текста нет, пишем что-то нейтральное
+    display_text = text_content if text_content else "Текст не прикреплен, но отправлен файл."
+    
+    admin_text = f"📩 <b>Детали заказа</b>{discount_tag}\n\n👤 {user.full_name} (@{user.username})\n🆔 <code>{user.id}</code>{package_info}\n\n📦 <b>ТЗ:</b>\n{display_text}"
     ban_kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="✉️ Ответить клиенту", callback_data=f"admin_reply_{uid}")],
         [InlineKeyboardButton(text="🚫 Забанить", callback_data=f"ban_{uid}")]
@@ -803,7 +811,7 @@ async def get_description(message: Message, state: FSMContext):
         await message.answer("Благодарю Вас! Детали получены.", reply_markup=main_kb)
         return
 
-    await state.update_data(description=message.text or "Файл", user_id=uid)
+    await state.update_data(description=display_text, user_id=uid)
     await state.set_state(OrderForm.waiting_prepayment)
     await message.answer(
         f"Благодарю Вас! ТЗ принято.\n\nДля начала работы внесите предоплату <b>100 рублей</b>.\n\n"
