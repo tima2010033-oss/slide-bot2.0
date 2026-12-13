@@ -544,57 +544,38 @@ async def client_reply_send(message: Message, state: FSMContext):
     except Exception as e:
         await message.answer(f"❌ Не удалось отправить сообщение: {e}")
 
-# --- МЕГА АВТООТВЕТЧИК ---
+# --- ИСПРАВЛЕННЫЙ АВТООТВЕТЧИК ---
 @dp.message(SupportForm.waiting_support)
 async def support_receive(message: Message, state: FSMContext):
-    await state.clear()
+    # Убрали await state.clear(), чтобы бот не выходил из режима поддержки
     user_text = message.text.lower()
     
-    # Огромный список сценариев
     bot_answer = None
     
-    if any(word in user_text for word in ["привет", "здравств", "добрый день", "добрый вечер"]):
+    if any(word in user_text for word in ["привет", "здравств", "добрый"]):
         bot_answer = "Здравствуйте! Чем я могу Вам помочь?"
-    elif any(word in user_text for word in ["цена", "стоимость", "сколько стоит", "прайс", "почем"]):
+    elif any(word in user_text for word in ["цена", "стоимость", "сколько", "прайс"]):
         bot_answer = "Стоимость зависит от количества слайдов и сложности. Ознакомьтесь с ценами в меню «❗ Важная информация»."
-    elif any(word in user_text for word in ["оплат", "сбер", "перевод", "реквизит", "карта", "куда платить", "оплатить"]):
+    elif any(word in user_text for word in ["оплат", "сбер", "перевод", "реквизит", "карта", "куда платить"]):
         bot_answer = f"Оплата производится на карту Сбербанка: <code>{SBER_PHONE}</code>. После перевода нажмите кнопку «Я оплатил»."
-    elif any(word in user_text for word in ["срок", "когда", "быстро", "время", "готово", "успеешь"]):
+    elif any(word in user_text for word in ["срок", "когда", "быстро", "время", "готово"]):
         bot_answer = "Сроки: до 2 часов на презентацию, до 1.5 часов на текст. Если нужно срочно — пишите, постараюсь успеть."
     elif any(word in user_text for word in ["предоплат", "аванс", "100"]):
         bot_answer = "Предоплата составляет 100 рублей. Она нужна для резерва времени. Остальная сумма — после сдачи работы."
-    elif any(word in user_text for word in ["правк", "переделать", "изменить", "не нравится", "доработ"]):
+    elif any(word in user_text for word in ["правк", "переделать", "изменить", "не нравится"]):
         bot_answer = "Мы вносим правки абсолютно бесплатно, пока вы не скажете, что результат вас полностью устраивает."
-    elif any(word in user_text for word in ["гарант", "кидалово", "обман", "доверие", "лохотрон"]):
+    elif any(word in user_text for word in ["гарант", "кидалово", "обман", "доверие"]):
         bot_answer = "Мы работаем честно. Сначала вы вносите предоплату 100 руб., затем мы делаем работу. Полную сумму вы платите только после проверки презентации."
-    elif any(word in user_text for word in ["исходник", "pptx", "powerpoint", "редактировать", "ворд", "pdf"]):
+    elif any(word in user_text for word in ["исходник", "pptx", "powerpoint", "редактировать"]):
         bot_answer = "По умолчанию отдаем PDF. Если нужен файл PowerPoint (.pptx) — напишите об этом в ТЗ при заказе."
-    elif any(word in user_text for word in ["скидк", "реферал", "друг", "промокод", "акция"]):
+    elif any(word in user_text for word in ["скидк", "реферал", "друг", "промокод"]):
         bot_answer = "У нас есть партнерская программа! Пригласите 5 друзей и получите скидку 20%. Если они закажут — скидка вырастет до 50%. Подробности в меню «🎁 Приведи друга»."
-    elif any(word in user_text for word in ["спасибо", "пока", "до свид", "благодар"]):
+    elif any(word in user_text for word in ["спасибо", "пока", "до свид"]):
         bot_answer = "Всегда рад помочь! Если появятся еще вопросы — обращайтесь."
-    elif any(word in user_text for word in ["как заказать", "оформить", "хочу заказ", "сделать заказ", "заказ"]):
-        bot_answer = "Чтобы сделать заказ, нажмите кнопку «📝 Оформить заказ» внизу экрана и следуйте инструкциям."
-    elif any(word in user_text for word in ["дизайн", "красиво", "стиль", "шаблон"]):
-        bot_answer = "Мы делаем современные и стильные презентации. Примеры можно посмотреть в нашем канале с отзывами (кнопка «🌟 Отзывы»)."
-    elif any(word in user_text for word in ["тема", "о чем", "не знаю", "придумать"]):
-        bot_answer = "Если у вас нет темы, напишите мне вашу сферу деятельности или предмет, я предложу несколько вариантов."
-    elif any(word in user_text for word in ["защита", "диплом", "курсовая", "вуз", "универ", "колледж"]):
-        bot_answer = "Мы делаем презентации для защит дипломов, курсовых и проектов. Учтем требования вашего вуза и методички."
-    elif any(word in user_text for word in ["бизнес", "инвестор", "компания", "фирма", "работодатель"]):
-        bot_answer = "Мы создаем бизнес-презентации для инвесторов, руководства и сотрудников. Сделаем строго и профессионально."
-    elif any(word in user_text for word in ["слайд", "сколько слайдов", "много"]):
-        bot_answer = "Количество слайдов не ограничено. Вы говорите, сколько нужно — мы делаем."
-    elif any(word in user_text for word in ["бонус", "подарок", "бесплатно"]):
-        bot_answer = "При заказе пакета у нас есть бонус — следующие 5 слайдов бесплатно. А если пригласите друга — скидка 20%."
-    elif any(word in user_text for word in ["связь", "телефон", "позвонить", "написать"]):
-        bot_answer = "Все общение происходит в этом боте. Можете задать вопрос прямо здесь."
-    elif any(word in user_text for word in ["отзыв", "почитать", "мнение"]):
-        bot_answer = "Отзывы вы можете найти в нашем канале по кнопке «🌟 Отзывы»."
-    elif any(word in user_text for word in ["админ", "вы кто", "кто вы", "человек"]):
-        bot_answer = "Я бот-помощник. Если вам нужен живой человек, я передам вопрос администрации, и они скоро ответят."
-    elif any(word in user_text for word in ["не работает", "глючит", "ошибка", "баг"]):
-        bot_answer = "Приношу извинения за неудобства. Передал информацию администрации, они проверят и исправят."
+    elif any(word in user_text for word in ["как заказать", "оформить", "хочу заказ", "сделать заказ"]):
+        bot_answer = "Чтобы сделать заказ, нажмите кнопку «📝 Оформить заказ» внизу экрана."
+    elif any(word in user_text for word in ["дизайн", "красиво", "стиль"]):
+        bot_answer = "Мы делаем современные и стильные презентации. Примеры можно посмотреть в нашем канале с отзывами."
     
     # Отправляем копию тебе
     admin_text = f"🆘 <b>ВОПРОС В ПОДДЕРЖКУ</b>\n\n👤 {message.from_user.full_name} (@{message.from_user.username})\n🆔 <code>{message.from_user.id}</code>\n\n💬 {message.text}"
@@ -605,11 +586,9 @@ async def support_receive(message: Message, state: FSMContext):
     await bot.send_message(ADMIN_ID, admin_text, reply_markup=ban_kb, parse_mode="HTML")
 
     if bot_answer:
-        # Бот понял вопрос и отвечает
         await message.answer(f"🤖 <b>Автоответчик:</b>\n\n{bot_answer}", parse_mode="HTML", reply_markup=main_kb)
         await bot.send_message(ADMIN_ID, "🤖 Бот сам ответил на вопрос (см. выше).")
     else:
-        # Бот не понял (ИСПРАВЛЕНА ОШИБКА С ТЕГАМИ)
         await message.answer(
             "🤖 <b>Я не совсем понял ваш вопрос.</b>\n\n"
             "Передал его администрации. Пожалуйста, ожидайте ответа, я скоро подключусь.",
