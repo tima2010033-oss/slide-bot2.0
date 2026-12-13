@@ -171,9 +171,6 @@ class AdminReply(StatesGroup):
 class ClientReply(StatesGroup):
     waiting_reply = State()
 
-class BotSupport(StatesGroup):
-    waiting_question = State()
-
 # --- КЛАВИАТУРЫ ---
 main_kb = ReplyKeyboardMarkup(
     keyboard=[[KeyboardButton(text="📝 Оформить заказ")]],
@@ -234,7 +231,6 @@ async def reminder_task():
     while True:
         await asyncio.sleep(60)
         now = int(time.time())
-        # Ищем тех, кто начал заказ, но бросил (last_order > 0) и у кого статус не завершен
         cur = db.execute("""
             SELECT u.user_id FROM users u 
             LEFT JOIN orders o ON u.user_id = o.user_id 
@@ -548,22 +544,57 @@ async def client_reply_send(message: Message, state: FSMContext):
     except Exception as e:
         await message.answer(f"❌ Не удалось отправить сообщение: {e}")
 
-# --- АВТООТВЕТЧИК ---
+# --- МЕГА АВТООТВЕТЧИК ---
 @dp.message(SupportForm.waiting_support)
 async def support_receive(message: Message, state: FSMContext):
     await state.clear()
     user_text = message.text.lower()
     
-    # Логика автоответчика
+    # Огромный список сценариев
     bot_answer = None
-    if "цена" in user_text or "стоимость" in user_text or "сколько" in user_text:
-        bot_answer = "Стоимость зависит от количества слайдов и сложности. Ознакомьтесь с ценами в меню «❗ Важная информация»."
-    elif "оплат" in user_text or "сбер" in user_text or "перевод" in user_text:
-        bot_answer = f"Оплата производится на карту Сбербанка: <code>{SBER_PHONE}</code>. После перевода нажмите кнопку «Я оплатил»."
-    elif "срок" in user_text or "когда" in user_text or "быстро" in user_text:
-        bot_answer = "Сроки: до 2 часов на презентацию, до 1.5 часов на текст. Если нужно срочно — пишите, постараюсь успеть."
-    elif "привет" in user_text or "здравств" in user_text:
+    
+    if any(word in user_text for word in ["привет", "здравств", "добрый день", "добрый вечер"]):
         bot_answer = "Здравствуйте! Чем я могу Вам помочь?"
+    elif any(word in user_text for word in ["цена", "стоимость", "сколько стоит", "прайс", "почем"]):
+        bot_answer = "Стоимость зависит от количества слайдов и сложности. Ознакомьтесь с ценами в меню «❗ Важная информация»."
+    elif any(word in user_text for word in ["оплат", "сбер", "перевод", "реквизит", "карта", "куда платить", "оплатить"]):
+        bot_answer = f"Оплата производится на карту Сбербанка: <code>{SBER_PHONE}</code>. После перевода нажмите кнопку «Я оплатил»."
+    elif any(word in user_text for word in ["срок", "когда", "быстро", "время", "готово", "успеешь"]):
+        bot_answer = "Сроки: до 2 часов на презентацию, до 1.5 часов на текст. Если нужно срочно — пишите, постараюсь успеть."
+    elif any(word in user_text for word in ["предоплат", "аванс", "100"]):
+        bot_answer = "Предоплата составляет 100 рублей. Она нужна для резерва времени. Остальная сумма — после сдачи работы."
+    elif any(word in user_text for word in ["правк", "переделать", "изменить", "не нравится", "доработ"]):
+        bot_answer = "Мы вносим правки абсолютно бесплатно, пока вы не скажете, что результат вас полностью устраивает."
+    elif any(word in user_text for word in ["гарант", "кидалово", "обман", "доверие", "лохотрон"]):
+        bot_answer = "Мы работаем честно. Сначала вы вносите предоплату 100 руб., затем мы делаем работу. Полную сумму вы платите только после проверки презентации."
+    elif any(word in user_text for word in ["исходник", "pptx", "powerpoint", "редактировать", "ворд", "pdf"]):
+        bot_answer = "По умолчанию отдаем PDF. Если нужен файл PowerPoint (.pptx) — напишите об этом в ТЗ при заказе."
+    elif any(word in user_text for word in ["скидк", "реферал", "друг", "промокод", "акция"]):
+        bot_answer = "У нас есть партнерская программа! Пригласите 5 друзей и получите скидку 20%. Если они закажут — скидка вырастет до 50%. Подробности в меню «🎁 Приведи друга»."
+    elif any(word in user_text for word in ["спасибо", "пока", "до свид", "благодар"]):
+        bot_answer = "Всегда рад помочь! Если появятся еще вопросы — обращайтесь."
+    elif any(word in user_text for word in ["как заказать", "оформить", "хочу заказ", "сделать заказ", "заказ"]):
+        bot_answer = "Чтобы сделать заказ, нажмите кнопку «📝 Оформить заказ» внизу экрана и следуйте инструкциям."
+    elif any(word in user_text for word in ["дизайн", "красиво", "стиль", "шаблон"]):
+        bot_answer = "Мы делаем современные и стильные презентации. Примеры можно посмотреть в нашем канале с отзывами (кнопка «🌟 Отзывы»)."
+    elif any(word in user_text for word in ["тема", "о чем", "не знаю", "придумать"]):
+        bot_answer = "Если у вас нет темы, напишите мне вашу сферу деятельности или предмет, я предложу несколько вариантов."
+    elif any(word in user_text for word in ["защита", "диплом", "курсовая", "вуз", "универ", "колледж"]):
+        bot_answer = "Мы делаем презентации для защит дипломов, курсовых и проектов. Учтем требования вашего вуза и методички."
+    elif any(word in user_text for word in ["бизнес", "инвестор", "компания", "фирма", "работодатель"]):
+        bot_answer = "Мы создаем бизнес-презентации для инвесторов, руководства и сотрудников. Сделаем строго и профессионально."
+    elif any(word in user_text for word in ["слайд", "сколько слайдов", "много"]):
+        bot_answer = "Количество слайдов не ограничено. Вы говорите, сколько нужно — мы делаем."
+    elif any(word in user_text for word in ["бонус", "подарок", "бесплатно"]):
+        bot_answer = "При заказе пакета у нас есть бонус — следующие 5 слайдов бесплатно. А если пригласите друга — скидка 20%."
+    elif any(word in user_text for word in ["связь", "телефон", "позвонить", "написать"]):
+        bot_answer = "Все общение происходит в этом боте. Можете задать вопрос прямо здесь."
+    elif any(word in user_text for word in ["отзыв", "почитать", "мнение"]):
+        bot_answer = "Отзывы вы можете найти в нашем канале по кнопке «🌟 Отзывы»."
+    elif any(word in user_text for word in ["админ", "вы кто", "кто вы", "человек"]):
+        bot_answer = "Я бот-помощник. Если вам нужен живой человек, я передам вопрос администрации, и они скоро ответят."
+    elif any(word in user_text for word in ["не работает", "глючит", "ошибка", "баг"]):
+        bot_answer = "Приношу извинения за неудобства. Передал информацию администрации, они проверят и исправят."
     
     # Отправляем копию тебе
     admin_text = f"🆘 <b>ВОПРОС В ПОДДЕРЖКУ</b>\n\n👤 {message.from_user.full_name} (@{message.from_user.username})\n🆔 <code>{message.from_user.id}</code>\n\n💬 {message.text}"
@@ -576,11 +607,15 @@ async def support_receive(message: Message, state: FSMContext):
     if bot_answer:
         # Бот понял вопрос и отвечает
         await message.answer(f"🤖 <b>Автоответчик:</b>\n\n{bot_answer}", parse_mode="HTML", reply_markup=main_kb)
-        # Уведомляем тебя, что бот ответил сам
         await bot.send_message(ADMIN_ID, "🤖 Бот сам ответил на вопрос (см. выше).")
     else:
-        # Бот не понял
-        await message.answer("🤖 <b>Я не совсем понял ваш вопрос.</b>\n\nПередал его администрации. Пожалуйста, ожидайте ответа, я скоро подключусь.", reply_markup=main_kb)
+        # Бот не понял (ИСПРАВЛЕНА ОШИБКА С ТЕГАМИ)
+        await message.answer(
+            "🤖 <b>Я не совсем понял ваш вопрос.</b>\n\n"
+            "Передал его администрации. Пожалуйста, ожидайте ответа, я скоро подключусь.",
+            reply_markup=main_kb,
+            parse_mode="HTML"
+        )
         set_last_support(message.from_user.id, int(time.time()))
 
 # --- ОБНОВЛЕННЫЕ ОБРАБОТЧИКИ БИЗНЕСА И УЧЕБЫ ---
@@ -702,29 +737,6 @@ async def referral_menu(call: CallbackQuery, state: FSMContext):
     await call.message.answer(text, parse_mode="HTML", reply_markup=back_keyboard())
     await call.answer()
 
-@dp.callback_query(F.data == "my_order")
-async def my_order_status(call: CallbackQuery, state: FSMContext):
-    await state.clear()
-    uid = call.from_user.id
-    order = get_order_status(uid)
-    if not order:
-        await call.message.answer("У Вас пока нет активных заказов.")
-        await call.answer()
-        return
-    status, price = order
-    text = f"📊 <b>Статус Вашего заказа:</b>\n\n"
-    if status == "Ожидает предоплаты":
-        text += "🕒 <b>Ожидает предоплаты.</b>"
-    elif status == "В работе":
-        text += "⚙️ <b>В работе.</b>"
-    elif status == "Готов, ожидает оплаты":
-        text += f"📦 <b>Готов, ожидает оплаты.</b> Сумма: <b>{price} руб.</b>"
-    elif status == "Завершен":
-        text += "✅ <b>Завершен.</b>"
-    await call.message.delete()
-    await call.message.answer(text, parse_mode="HTML", reply_markup=back_keyboard())
-    await call.answer()
-
 @dp.callback_query(F.data == "menu_deadlines")
 async def show_deadlines(call: CallbackQuery, state: FSMContext):
     await state.clear()
@@ -832,7 +844,6 @@ async def get_description(message: Message, state: FSMContext):
     if not text_content and not message.photo and not message.document:
         await message.answer("Пожалуйста, напишите текст или прикрепите файл."); return
 
-    # СБРАСЫВАЕМ ТАЙМЕР НАПОМИНАНИЯ ПРИ УСПЕШНОМ ЗАКАЗЕ
     set_last_order(uid, 0)
     await state.clear()
 
@@ -953,7 +964,6 @@ async def admin_confirm_full(call: CallbackQuery):
     if call.from_user.id != ADMIN_ID: return
     target_uid = int(call.data.split("_")[3])
     update_order_status(target_uid, "Завершен")
-    # СБРАСЫВАЕМ ТАЙМЕР НАПОМИНАНИЯ ПРИ ЗАВЕРШЕНИИ
     set_last_order(target_uid, 0) 
     await call.message.edit_reply_markup(reply_markup=None)
     await call.message.answer(f"✅ Оплата для {target_uid} подтверждена.")
